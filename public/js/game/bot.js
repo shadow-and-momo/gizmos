@@ -1,0 +1,141 @@
+// Gizmos "Devious" bot: Monte Carlo rollouts that maximise the bot's OWN final
+// score. For each sensible move it plays the rest of the game out many times
+// (every seat driven by a fast heuristic player) and keeps the move with the
+// best average final score. It never blocks or targets anyone on purpose.
+// Hidden information (deck order, future dispenser draws) is re-sampled for
+// every rollout, so the bot can't peek.
+import { act, options, currentPlayer } from '../core/engine.js';
+import { CARDS, COLORS } from './data.js';
+import { rules, stats, sumRing } from './rules.js';
+
+const card = (id) => CARDS[id];
+
+// ---------- fast heuristic player (used inside rollouts) ----------
+// Rough worth of owning a gizmo, given how far the game has gone (left: 1 -> 0).
+function gizmoWorth(c, left) {
+  let w = c.vp;
+  if (c.fx) w += left * (c.fx.token ? 3 * c.fx.token : c.fx.pick ? 2.2 * c.fx.pick : c.fx.draw ? 1.6 * c.fx.draw : 2.5);
+  if (c.conv) w += left * 2.2 * c.conv.length;
+  if (c.up) {
+    const u = c.up;
+    w += left * ((u.storage || 0) * 0.6 + (u.file || 0) * 1.2 + (u.research || 0) * 0.4 + ((u.archiveDiscount || 0) + (u.researchDiscount || 0) + (u.l2Discount || 0)) * 2.5);
+    if (u.noFile) w -= 1.5 * left;
+    if (u.noResearch) w -= 1 * left;
+  }
+  return w;
+}
+function progress(state) {
+  return Math.max(...state.players.map((q) => Math.max(q.built.filter((g) => card(g).level === 3).length / 4, q.built.length / 16)));
+}
+// Which colours this player wants: the colours of the gizmos it would most like to build.
+function wantedColors(state, pi, left) {
+  const p = state.players[pi], want = { red: 0, yellow: 0, blue: 0, black: 0 };
+  const pool = [...p.archive.map((g) => [g, 1.5]), ...[1, 2, 3].flatMap((lv) => state.display[lv].filter((x) => x != null).map((g) => [g, 1]))];
+  for (const [g, k] of pool) {
+    const c = card(g);
+    const need = c.color === 'any' ? 0 : Math.max(0, c.cost - p.ring[c.color]);
+    const v = (gizmoWorth(c, left) / Math.max(1, c.cost)) * k / (1 + need * 0.5);
+    if (c.color === 'any') COLORS.forEach((x) => (want[x] += v / 4)); else want[c.color] += v;
+  }
+  return want;
+}
+
+export function fastPolicy(state, pi, eps = 0.08) {
+  const opts = options(rules, state, pi).filter((o) => o.ok);
+  if (opts.length <= 1) return opts[0];
+  if (Math.random() < eps) {
+    // occasional exploration, but never "take nothing"/"finish" over a free benefit
+    const useful = opts.filter((o) => !(o.action.end || o.action.op === 'none'));
+    if (useful.length) return useful[Math.floor(Math.random() * useful.length)];
+  }
+  const left = 1 - progress(state);
+  const p = state.players[pi];
+  const P = state.pending;
+  const buildScore = (o) => { const c = card(o.action.cid); const spent = o.action.pay != null ? 0 : 0; return gizmoWorth(c, left) - spent; };
+
+  if (P?.type === 'chain') {
+    const want = wantedColors(state, pi, left);
+    let best = null, bv = -1;
+    for (const o of opts) {
+      const a = o.action;
+      let v = 0;
+      if (a.end) v = 0.01;
+      else if (a.op === 'token') v = 10;
+      else if (a.op === 'build') v = 9 + gizmoWorth(card(a.cid), left);
+      else if (a.op === 'draw') v = 6;
+      else if (a.op === 'pick') v = 5 + want[a.color];
+      else if (a.op === 'file') v = 3 + gizmoWorth(card(a.cid), left) * 0.5;
+      else if (a.op === 'research') v = 1;
+      if (v > bv) { bv = v; best = o; }
+    }
+    return best;
+  }
+  if (P?.type === 'resolve') {
+    const builds = opts.filter((o) => o.action.op === 'build');
+    if (builds.length) return builds.reduce((a, b) => (buildScore(b) > buildScore(a) ? b : a));
+    const files = opts.filter((o) => o.action.op === 'file');
+    if (files.length) return files.reduce((a, b) => (gizmoWorth(card(b.action.cid), left) > gizmoWorth(card(a.action.cid), left) ? b : a));
+    return opts.find((o) => o.action.op === 'none') || opts[0];
+  }
+  // Main action: build the best thing affordable if it's worth it, else gather energy.
+  const builds = opts.filter((o) => o.action.type === 'build');
+  if (builds.length) {
+    const b = builds.reduce((a, x) => (buildScore(x) > buildScore(a) ? x : a));
+    if (buildScore(b) >= 1.5 || sumRing(p.ring) >= stats(p).storage - 1) return b;
+  }
+  const picks = opts.filter((o) => o.action.type === 'pick');
+  if (picks.length) {
+    const want = wantedColors(state, pi, left);
+    return picks.reduce((a, b) => (want[b.action.color] > want[a.action.color] ? b : a));
+  }
+  const files = opts.filter((o) => o.action.type === 'file');
+  if (files.length) return files.reduce((a, b) => (gizmoWorth(card(b.action.cid), left) > gizmoWorth(card(a.action.cid), left) ? b : a));
+  if (builds.length) return builds[0];
+  return opts.find((o) => o.action.type === 'research') || opts[0];
+}
+
+// ---------- rollouts ----------
+function hide(state) {
+  const s = structuredClone(state);
+  return rules.determinize(s);
+}
+export function rollout(state, pi, cap = 4000) {
+  const s = state;
+  let guard = 0;
+  while (!s.over && guard++ < cap) {
+    const cp = currentPlayer(rules, s);
+    const o = fastPolicy(s, cp);
+    if (!o || !act(rules, s, cp, o.action).ok) break;
+  }
+  if (!s.over) return rules.score(s, pi).total;
+  return s.result.find((r) => r.pi === pi).total;
+}
+
+// Choose by successive halving: everyone gets rollouts, the weaker half is
+// dropped, survivors get more, until the time budget runs out.
+export function mcChoose(state, pi, { budgetMs = 1500, maxCands = 10 } = {}) {
+  const opts = options(rules, state, pi).filter((o) => o.ok);
+  if (opts.length <= 1) return opts[0] || null;
+  const t0 = Date.now();
+  // Prior: quick one-step look to keep the candidate list manageable.
+  let cands = opts.map((o) => {
+    const s = structuredClone(state);
+    act(rules, s, pi, o.action);
+    return { o, prior: rules.evaluate(s, pi), n: 0, sum: 0 };
+  }).sort((a, b) => b.prior - a.prior);
+  // Always keep the heuristic player's own choice in the running.
+  const h = fastPolicy(state, pi, 0);
+  const hk = h && JSON.stringify(h.action);
+  cands = [...cands.slice(0, maxCands), ...cands.slice(maxCands).filter((c) => JSON.stringify(c.o.action) === hk)];
+  const run = (c) => { const s = hide(state); act(rules, s, pi, c.o.action); c.sum += rollout(s, pi); c.n++; };
+  let per = 2;
+  while (cands.length > 1 && Date.now() - t0 < budgetMs) {
+    for (const c of cands) { for (let k = 0; k < per && Date.now() - t0 < budgetMs; k++) run(c); }
+    if (Date.now() - t0 >= budgetMs) break;
+    cands.sort((a, b) => b.sum / Math.max(1, b.n) - a.sum / Math.max(1, a.n));
+    if (cands.length > 2) cands = cands.slice(0, Math.ceil(cands.length / 2));
+    per *= 2;
+  }
+  const best = cands.filter((c) => c.n).sort((a, b) => b.sum / b.n - a.sum / a.n)[0] || cands[0];
+  return best.o;
+}

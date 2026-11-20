@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gizmos</title>
+<meta name="theme-color" content="#16324F">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bitter:wght@500;700&family=Oswald:wght@500;600&family=Work+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/game.css">
+</head>
+<body>
+<div class="wrap">
+  <aside class="left" id="left"></aside>
+  <main class="center"><div class="mapbox" id="map"></div><div class="legend" id="legend"></div></main>
+  <aside class="right" id="right"></aside>
+</div>
+<div id="modal"></div>
+<div id="lobby" class="lobby" hidden></div>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<script type="module">
+  import { render } from './js/ui/app.js';
+  import game from './js/game/index.js';
+  document.title = game.name;
+  const legend = () => { const el = document.getElementById('legend'); if (game.ui.legend) el.innerHTML = game.ui.legend(); };
+  legend();
+  document.addEventListener('toggle', (e) => { if (e.target.matches?.('details.opp')) globalThis.__oppOpen = e.target.open; }, true);
+</script>
+</body>
+</html>
