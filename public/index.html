@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Gizmos</title>
-<meta name="theme-color" content="#16324F">
+<meta name="theme-color" content="#091b2a">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Bitter:wght@500;700&family=Oswald:wght@500;600&family=Work+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bitter:wght@500;700&family=Cinzel:wght@600;700&family=Oswald:wght@500;600&family=Work+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/game.css">
+<link rel="stylesheet" href="css/theme-lab.css">
 </head>
-<body>
+<body class="lab">
 <div class="wrap">
   <aside class="left" id="left"></aside>
   <main class="center"><div class="mapbox" id="map"></div><div class="legend" id="legend"></div></main>
@@ -26,6 +27,8 @@
   document.title = game.name;
   const legend = () => { const el = document.getElementById('legend'); if (game.ui.legend) el.innerHTML = game.ui.legend(); };
   legend();
+  // Keyboard: Enter/Space on any tappable board element acts like a tap.
+  document.addEventListener('keydown', (e) => { const t = e.target; if ((e.key === 'Enter' || e.key === ' ') && t.matches?.('[data-target]:not(button)')) { e.preventDefault(); t.click(); } });
   document.addEventListener('toggle', (e) => { if (e.target.matches?.('details.opp')) globalThis.__oppOpen = e.target.open; }, true);
 </script>
 </body>

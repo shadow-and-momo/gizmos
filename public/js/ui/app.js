@@ -217,7 +217,7 @@ function renderLeft() {
   const panels = order.map((i, k) => `<div class="pl c${i}${!st.over && cp === i ? ' now' : ''}"><div class="nm"><span class="tpos">${ORD[k]}</span>${esc(nameOf(i))}${st.players[i].bot ? ' <span class="bottag">bot</span>' : ''}</div>${ui.playerSummary(st, i)}</div>`).join('');
   const recent = st.log.slice(-4).reverse().map((e) => `<li>${esc(fmt(e.text))}</li>`).join('');
   const themeSel = ui.themes?.length > 1 ? `<label>Board<select data-chg="theme">${ui.themes.map((t) => `<option value="${t.id}"${t.id === A.theme ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>` : '';
-  $('left').innerHTML = `<h1>${esc(def.name)}</h1>${A.online && A.net ? A.net.bar() : ''}<div class="turn${!st.over && cp === A.view ? ' mine' : ''}">${turn}</div>
+  $('left').innerHTML = `${ui.brand ? ui.brand() : `<h1>${esc(def.name)}</h1>`}${A.online && A.net ? A.net.bar() : ''}<div class="turn${!st.over && cp === A.view ? ' mine' : ''}">${turn}</div>
    <div class="panels">${panels}</div>${ui.sidebar ? `<div class="side">${ui.sidebar(st, A.view)}</div>` : ''}
    <hr class="groove"><ul class="latest">${recent}</ul><button type="button" class="linkbtn" data-act="openLog">View full game log (${st.log.length})</button>
    <hr class="groove"><div class="setgrid"><label>Sound effects<select data-chg="sfx"><option value="on"${sound.on ? ' selected' : ''}>On</option><option value="off"${sound.on ? '' : ' selected'}>Off</option></select></label>${themeSel}</div>
@@ -317,8 +317,16 @@ function tapHTML() {
 
 function sheetHTML() {
   const st = A.S, me = A.view, t = A.sheet;
-  const ok = options(def, st, me).filter((o) => o.ok && (o.targets || []).includes(t));
-  const btns = ok.map((o) => `<button type="button" class="opt" data-opt="${esc(JSON.stringify(o.action))}">${esc(fmt(o.tap || o.label))}${o.tapDetail ? `<small>${esc(fmt(o.tapDetail))}</small>` : ''}</button>`).join('');
+  let ok = options(def, st, me).filter((o) => o.ok && (o.targets || []).includes(t));
+  let picker = '';
+  const paid = ui.payPicker && ok.find((o) => o.action.op === 'build' && o.action.via !== 'free' && !/free/i.test(o.tap || ''));
+  if (paid) {
+    const a = { ...paid.action }; delete a.pay;
+    if (!A.pay || A.pay.t !== t) A.pay = { t, a, spend: null };
+    picker = ui.payPicker(st, me, a, A.pay.spend, A.pay.custom);
+    ok = ok.filter((o) => !(o.action.op === 'build' && o.action.cid === a.cid && o.action.via === a.via));
+  }
+  const btns = picker + ok.map((o) => `<button type="button" class="opt" data-opt="${esc(JSON.stringify(o.action))}">${esc(fmt(o.tap || o.label))}${o.tapDetail ? `<small>${esc(fmt(o.tapDetail))}</small>` : ''}</button>`).join('');
   return `<div class="modal sheetwrap" data-act="closeModal"><div class="box sheet" data-act="noop" role="dialog" aria-modal="true"><div class="sheetinfo">${fmt(ui.tooltip(st, t, me))}</div><div class="opts">${btns}</div><div class="row"><button type="button" class="wide" data-act="closeModal">Cancel</button></div></div></div>`;
 }
 
@@ -394,7 +402,7 @@ function cardTip(idx) {
 const H = {
   newGame() { if (A.online && A.net) return A.net.toLobby(); openSetup(); },
   start() { startOffline(); },
-  closeModal() { A.modal = null; render(); schedule(); },
+  closeModal() { A.modal = null; A.pay = null; render(); schedule(); },
   noop() {},
   showFinal() { A.modal = 'final'; render(); },
   viewBoard() { A.modal = 'hidden-final'; render(); },
@@ -406,7 +414,7 @@ const H = {
 };
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-act],[data-group],[data-card],[data-opt],[data-set],[data-col],[data-target]');
+  const el = e.target.closest('[data-act],[data-group],[data-card],[data-opt],[data-set],[data-col],[data-target],[data-payset],[data-paystep],[data-paycustom]');
   if (!el) { if (A.tipPinned && !e.target.closest('#tip')) hideTip(); return; }
   hideTip();
   if (el.dataset.act) return H[el.dataset.act]?.();
@@ -438,7 +446,14 @@ document.addEventListener('click', (e) => {
     if (!opts.some((o) => o.ok)) { A.ui.note = opts.find((o) => o.reason)?.reason || "That card can't do this."; return render(); }
     A.ui.card = idx; A.ui.note = ''; return render();
   }
-  if (el.dataset.opt) return doAction(JSON.parse(el.dataset.opt));
+  if (el.dataset.paycustom != null && A.pay) { A.pay.custom = !A.pay.custom; return render(); }
+  if (el.dataset.payset && A.pay) { A.pay.spend = JSON.parse(el.dataset.payset); return render(); }
+  if (el.dataset.paystep && A.pay) {
+    const [col, d] = el.dataset.paystep.split(':');
+    if (!A.pay.spend) A.pay.spend = { ...ui.payInfo(A.S, A.view, A.pay.a).ranked[0].spend };
+    A.pay.spend[col] = Math.max(0, (A.pay.spend[col] | 0) + +d); return render();
+  }
+  if (el.dataset.opt) { A.pay = null; return doAction(JSON.parse(el.dataset.opt)); }
   if (el.dataset.target && def.directTap) {
     const t = el.dataset.target;
     const ok = options(def, A.S, A.view).filter((o) => o.ok && o.targets?.includes(t));

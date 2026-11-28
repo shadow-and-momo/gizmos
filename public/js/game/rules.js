@@ -97,30 +97,39 @@ function refillSlot(state, level, slot) {
 // Each converter card can be used once per turn (both of its formulas if it has two).
 // Search: which marbles to spend, then whether converters can turn them into the cost.
 function bestUnits(tokens, target, forms) {
-  // tokens: {red,yellow,blue,black,wild}; forms: [{gid, from, to}]
+  // tokens: {red,yellow,blue,black}; forms: [{gid, from, to}]
+  // "Any colour" means the player picks ONE colour at conversion time; the
+  // energy then is that colour for every later converter (no wildcards).
   let best = { units: -1, used: [] };
-  const value = (t) => (target === 'any' ? COLORS.reduce((a, c) => a + t[c], 0) + t.wild : t[target] + t.wild);
+  const value = (t) => (target === 'any' ? COLORS.reduce((a, c) => a + t[c], 0) : t[target]);
   const seen = new Set();
   const dfs = (t, usedF) => {
-    const key = JSON.stringify(t) + usedF.join(',');
+    const key = COLORS.map((c) => t[c]).join(',') + '|' + usedF.join(',');
     if (seen.has(key)) return;
     seen.add(key);
     const v = value(t), gids = [...new Set(usedF.map((i) => forms[i].gid))];
     if (v > best.units || (v === best.units && gids.length < best.used.length)) best = { units: v, used: gids };
     forms.forEach((f, i) => {
       if (usedF.includes(i)) return;
-      const srcs = f.from === 'any' ? [...COLORS, 'wild'] : [f.from, 'wild'];
-      for (const s of srcs) {
-        if (!t[s]) continue;
-        const n = { ...t }; n[s]--;
-        if (f.to === 'double') n[s] += 2; else n.wild++;
-        // converting a token already of the target colour into 'any' never helps
-        if (f.to === 'any' && (s === target || s === 'wild' || target === 'any')) continue;
-        dfs(n, [...usedF, i]);
+      const srcs = f.from === 'any' ? COLORS : [f.from];
+      for (const src of srcs) {
+        if (!t[src]) continue;
+        if (f.to === 'double') {
+          const n = { ...t }; n[src] += 1; // 1 of a colour becomes 2 of that colour
+          dfs(n, [...usedF, i]);
+        } else {
+          // recolour: never useful for generic costs or for energy already of the target colour
+          if (target === 'any' || src === target) continue;
+          for (const to of COLORS) {
+            if (to === src) continue;
+            const n = { ...t }; n[src]--; n[to]++;
+            dfs(n, [...usedF, i]);
+          }
+        }
       }
     });
   };
-  dfs({ ...tokens, wild: 0 }, []);
+  dfs({ ...tokens }, []);
   return best;
 }
 
@@ -162,6 +171,73 @@ export function payments(state, pi, cid, via) {
   rec(0, { red: 0, yellow: 0, blue: 0, black: 0 }, 0);
   found.sort((a, b) => a.conv.length - b.conv.length || sumRing(a.spend) - sumRing(b.spend));
   return found.slice(0, 5);
+}
+
+// Every distinct legal way to pay, for the human payment picker. Unlike
+// payments() (kept small for bots), this also lists plain payments that skip
+// a converter, so the player decides which energy to keep.
+export function allPayments(state, pi, cid, via) {
+  const p = state.players[pi], c = card(cid), cost = effectiveCost(p, c, via);
+  if (cost === 0) return [{ spend: { red: 0, yellow: 0, blue: 0, black: 0 }, conv: [] }];
+  const gids = p.built.filter((g) => card(g).conv && !state.tc.convUsed.includes(g));
+  const target = c.color, ring = p.ring, seen = new Map();
+  for (let mask = 0; mask < 1 << gids.length; mask++) {
+    const sub = gids.filter((_, i) => mask & (1 << i));
+    const forms = sub.flatMap((g) => card(g).conv.map((f) => ({ gid: g, ...f })));
+    const works = (s) => {
+      if (!forms.length) return (target === 'any' ? sumRing(s) : s[target]) >= cost ? { used: [] } : null;
+      const b = bestUnits(s, target, forms);
+      return b.units >= cost ? b : null;
+    };
+    const rec = (i, s, n) => {
+      if (i === COLORS.length) {
+        if (!n) return;
+        const w = works(s);
+        if (!w || w.used.length !== sub.length) return; // every converter in the subset must be needed
+        for (const col of COLORS) if (s[col] && works({ ...s, [col]: s[col] - 1 })) return;
+        const key = COLORS.map((x) => s[x]).join(',');
+        const prev = seen.get(key);
+        if (!prev || prev.conv.length > w.used.length) seen.set(key, { spend: { ...s }, conv: w.used });
+        return;
+      }
+      const col = COLORS[i];
+      for (let k = 0; k <= Math.min(ring[col], cost - n); k++) rec(i + 1, { ...s, [col]: k }, n + k);
+    };
+    rec(0, { red: 0, yellow: 0, blue: 0, black: 0 }, 0);
+  }
+  return [...seen.values()];
+}
+
+// How useful the energy left over after paying is: energy that matches gizmos
+// you could build next (Archive first, then the display) counts most.
+function energyNeeds(state, pi, skip) {
+  const p = state.players[pi], need = { red: 0, yellow: 0, blue: 0, black: 0 }, want = { red: 0, yellow: 0, blue: 0, black: 0 };
+  const pool = [...p.archive.map((g) => [g, 2]), ...displayCards(state).map((g) => [g, 1 + 0.25 * (card(g).level - 1)])];
+  for (const [g, k] of pool) {
+    if (g === skip) continue;
+    const c = card(g);
+    if (c.color === 'any') continue;
+    want[c.color] += k * c.vp / Math.max(1, c.cost) + k * 0.5;
+    need[c.color] = Math.max(need[c.color], c.cost);
+  }
+  return { need, want };
+}
+export function rankPayments(state, pi, cid, via, list = allPayments(state, pi, cid, via)) {
+  const p = state.players[pi], { need, want } = energyNeeds(state, pi, cid);
+  const score = (pay) => {
+    let v = 0;
+    for (const col of COLORS) {
+      const left = p.ring[col] - pay.spend[col], useful = Math.min(left, need[col]);
+      v += useful * (2 + want[col]) + (left - useful) * 1.5;
+    }
+    return v - pay.conv.length * 0.4;
+  };
+  return list.map((pay) => ({ ...pay, score: score(pay) })).sort((a, b) => b.score - a.score);
+}
+export function findPayment(state, pi, cid, via, spend) {
+  if (!spend || typeof spend !== 'object') return null;
+  const key = COLORS.map((x) => spend[x] | 0).join(',');
+  return allPayments(state, pi, cid, via).find((q) => COLORS.map((x) => q.spend[x]).join(',') === key) || null;
 }
 
 function payReason(state, pi, cid, via) {
@@ -388,9 +464,10 @@ export const rules = {
       apply(state, pi, { color }, ctx) { doPick(state, pi, color, ctx); continueTurn(state, pi); },
     },
     build: {
-      check(state, pi, { cid, via, pay }) {
+      check(state, pi, { cid, via, pay, spend }) {
         const p = state.players[pi];
         if (via === 'archive' ? !p.archive.includes(cid) : !displayCards(state).includes(cid)) return no('That gizmo is not available to build.', true);
+        if (spend) { const q = findPayment(state, pi, cid, via, spend); return q ? { ok: true, pay: q } : no('That energy doesn’t pay for this gizmo exactly.'); }
         const pays = payments(state, pi, cid, via);
         if (!pays[pay]) return no(payReason(state, pi, cid, via));
         return { ok: true, pay: pays[pay] };
@@ -412,6 +489,7 @@ export const rules = {
         if (a.op === 'none') return { ok: true };
         if (!P.cards.includes(a.cid)) return no('That gizmo was not drawn.', true);
         if (a.op === 'file') return canFile(state, pi);
+        if (a.op === 'build' && a.spend) { const q = findPayment(state, pi, a.cid, 'research', a.spend); return q ? { ok: true, pay: q } : no('That energy doesn’t pay for this gizmo exactly.'); }
         if (a.op === 'build') { const pays = payments(state, pi, a.cid, 'research'); return pays[a.pay] ? { ok: true, pay: pays[a.pay] } : no(payReason(state, pi, a.cid, 'research')); }
         return no('Choose File, Build or take nothing.');
       },

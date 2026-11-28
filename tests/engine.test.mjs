@@ -115,6 +115,25 @@ test('converters chain: Electric -> Heat -> 2 Heat pays 2 Heat', () => {
   assert.equal(pays[0].conv.length, 2);
 });
 
+test('converted energy keeps one colour: 1 red cannot become 4 blue', () => {
+  // Reported case: red->any, yellow x2, blue x2, black x2 converters and 1 red marble.
+  const s = newGame(rules, { seats: seats(2), seed: 9 });
+  const pi = currentPlayer(rules, s), p = s.players[pi];
+  const conv = (from, to) => CARDS.find((c) => c.conv?.length === 1 && c.conv[0].from === from && c.conv[0].to === to).id;
+  p.built.push(conv('red', 'any'), conv('yellow', 'double'), conv('blue', 'double'), conv('black', 'double'));
+  p.ring = { red: 1, yellow: 0, blue: 0, black: 0 };
+  const blue4 = CARDS.find((c) => c.level === 3 && c.color === 'blue' && c.cost === 4).id;
+  assert.equal(payments(s, pi, blue4, 'display').length, 0, 'red->blue->2 blue is the most one red can give');
+  const blue2 = CARDS.find((c) => c.level === 2 && c.color === 'blue' && c.cost === 2).id;
+  const pays = payments(s, pi, blue2, 'display');
+  assert.equal(pays.length, 1);
+  assert.equal(pays[0].spend.red, 1, 'red -> blue -> 2 blue pays 2 blue');
+  p.ring = { red: 1, yellow: 0, blue: 1, black: 0 };
+  assert.equal(payments(s, pi, blue4, 'display').length, 0, '1 red + 1 blue gives at most 3 blue (each converter once per turn)');
+  p.ring = { red: 1, yellow: 0, blue: 2, black: 0 };
+  assert.ok(payments(s, pi, blue4, 'display').some((x) => x.spend.red === 1 && x.spend.blue === 2), '1 red -> blue, plus 1 blue doubled, plus 1 blue = 4 blue');
+});
+
 test('the game ends after a full round once someone builds 16 gizmos', () => {
   const s = newGame(rules, { seats: seats(3), seed: 12 });
   const first = s.order[0];

@@ -2,7 +2,7 @@
 // The board is HTML (not SVG) so cards reflow on a phone. Elements carry
 // data-tip (tap for details) and data-target (tap to act, when highlighted).
 import { CARDS, COLORS, COLOR_NAME as CN, ROW_SIZE } from './data.js';
-import { rules, stats, effectText, cardTitle, effectiveCost, payments, sumRing, triggerText, fxText } from './rules.js';
+import { rules, stats, effectText, cardTitle, effectiveCost, payments, allPayments, rankPayments, sumRing, triggerText, fxText } from './rules.js';
 import { currentPlayer } from '../core/engine.js';
 
 const costText2 = (c, n) => (c.color === 'any' ? `${n} energy of any colours` : `${n} ${CN[c.color]}`);
@@ -45,19 +45,29 @@ function face(c) {
   }
   return '';
 }
-const TYPE_ICON = { file: '▤', pick: '◉', build: '⚒', upgrade: '▲', converter: '⇄' };
+const TYPE_NAME = { file: 'File', pick: 'Pick', build: 'Build', upgrade: 'Upgrade', converter: 'Converter' };
+// All artwork comes from the supplied pack (img/art). Game values are always
+// rendered as live text on top of it.
+const ART = 'img/art/';
+const img = (f, alt = '', cls = '') => `<img src="${ART}${f}" alt="${esc(alt)}"${cls ? ` class="${cls}"` : ''}${alt ? '' : ' aria-hidden="true"'} draggable="false">`;
+// Decorative only: three illustrations are supplied, rotated by card id. They don't encode rules.
+const illo = (c) => `invention-0${(c.id % 3) + 1}.png`;
+const HEADER = { upgrade: 'header-upgrades.png', converter: 'header-converters.png', file: 'header-file.png', pick: 'header-pick.png', build: 'header-build.png' };
 
 function cardHTML(cid, { hi, tap, can, glow, small, viewer, state } = {}) {
   const c = card(cid);
   const cost = viewer != null && state && !c.start ? effectiveCost(state.players[viewer], c, 'display') : c.cost;
-  const pips = c.start ? '' : c.color === 'any' ? `<span class="cost any">${cost}<small>any</small></span>` : `<span class="cost">${Array.from({ length: c.cost }, (_, k) => dot(c.color, k >= cost ? 'off' : '')).join('')}</span>`;
-  return `<div class="gz c-${c.color}${hi ? ' hi' : ''}${can ? ' can' : ''}${glow ? ' glow' : ''}${small ? ' sm' : ''}" data-tip="c:${cid}"${hi || tap ? ` data-target="c:${cid}"` : ''}>${can ? '<span class="canb">Build</span>' : ''}
-    <div class="gtop"><span class="lv">${c.start ? 'S' : 'L' + c.level}</span><span class="ty" title="${esc(c.type)}">${TYPE_ICON[c.type]}</span>${c.vp ? `<span class="vp">${c.vp}</span>` : ''}</div>
-    ${face(c)}${small ? '' : `<div class="gbot">${pips}</div>`}</div>`;
+  const pips = c.start ? '' : c.color === 'any' ? `<span class="cost any">${dot('any')}<b>${cost}</b><small>any</small></span>` : `<span class="cost">${Array.from({ length: c.cost }, (_, k) => dot(c.color, k >= cost ? 'off' : '')).join('')}</span>`;
+  const target = hi || tap;
+  const name = `${cardTitle(c)}${c.vp ? `, ${c.vp} VP` : ''}`;
+  const plate = c.start ? '<span class="plate splate">S</span>' : img(`plate-L${c.level}.png`, `Level ${c.level}`, 'plate');
+  return `<div class="gz e-${c.color}${hi ? ' hi' : ''}${can ? ' can' : ''}${glow ? ' glow' : ''}${small ? ' sm' : ''}" data-energy="${c.color}" data-tip="c:${cid}"${target ? ` data-target="c:${cid}" tabindex="0" role="button" aria-label="${esc(name)}"` : ''}>
+    <div class="gtop">${plate}${img(`type-${c.type}.png`, TYPE_NAME[c.type], 'tyi')}${c.vp ? `<span class="vpm" title="${c.vp} VP"><b>${c.vp}</b></span>` : ''}</div>
+    <div class="gbody">${small ? '' : img(illo(c), '', 'illo')}<div class="gtext">${face(c)}${small ? '' : `<div class="gbot">${pips}</div>`}</div></div>${can ? '<span class="canb">Build</span>' : ''}</div>`;
 }
 
 function ringHTML(p, s) {
-  return `<span class="ring">${COLORS.map((c) => `<span class="rc">${dot(c)}${p.ring[c]}</span>`).join('')}<span class="lim">${sumRing(p.ring)}/${s.storage}</span></span>`;
+  return `<span class="ring" aria-label="Energy ${sumRing(p.ring)} of ${s.storage}">${COLORS.map((c) => `<span class="rc" title="${CN[c]}">${dot(c)}<b>${p.ring[c]}</b></span>`).join('')}<span class="lim">${sumRing(p.ring)}/${s.storage}</span></span>`;
 }
 
 const GROUPS = [['upgrade', 'Upgrades'], ['converter', 'Converters'], ['file', 'File'], ['pick', 'Pick'], ['build', 'Build']];
@@ -65,17 +75,16 @@ const GROUPS = [['upgrade', 'Upgrades'], ['converter', 'Converters'], ['file', '
 function machineHTML(state, pi, viewer, highlight, F = () => ({})) {
   const p = state.players[pi], s = stats(p), tc = state.tc, cp = currentPlayer(rules, state);
   const glow = (g) => cp === pi && state.pending?.type === 'chain' && tc.eligible.includes(g);
-  const cols = GROUPS.map(([t, name]) => {
+  const stations = GROUPS.map(([t, name]) => {
     const ids = p.built.filter((g) => card(g).type === t);
-    if (!ids.length) return '';
-    return `<div class="mcol"><div class="mlabel">${name}</div><div class="mcards">${ids.map((g) => cardHTML(g, { tap: highlight.has(`c:${g}`), glow: glow(g), small: true })).join('')}</div></div>`;
+    return `<div class="ws ws-${t}${ids.length ? '' : ' empty'}"><div class="wstitle">${img(HEADER[t], name, 'whead')}${ids.length ? `<span class="wsn">${ids.length}</span>` : '<span class="wsnone">None yet</span>'}</div>${ids.length ? `<div class="mcards">${ids.map((g) => cardHTML(g, { tap: highlight.has(`c:${g}`), glow: glow(g), small: true })).join('')}</div>` : ''}</div>`;
   }).join('');
-  const arch = p.archive.length ? p.archive.map((g) => cardHTML(g, { ...F(`c:${g}`), viewer: pi, state })).join('') : '<span class="sub">empty</span>';
+  const arch = p.archive.length ? p.archive.map((g) => cardHTML(g, { ...F(`c:${g}`), viewer: pi, state })).join('') : '<span class="wsempty">Empty</span>';
   const limits = `Archive ${p.archive.length}/${s.noFile ? '–' : s.file} · Research ${s.noResearch ? '–' : s.research}`;
-  return `<section class="mine"><div class="shead"><b>${pi === viewer ? 'Your machine' : esc(state.players[pi].name)}</b>${ringHTML(p, s)}</div>
-    <div class="sub">${limits} · ${p.tokens} VP in tokens</div>
-    <div class="arch"><div class="mlabel">Archive</div><div class="acards">${arch}</div></div>
-    <div class="machine">${cols}</div></section>`;
+  const title = pi === viewer ? img('header-machine.png', 'Your machine', 'hmachine') : `<span class="plaque">${esc(state.players[pi].name)}</span>`;
+  return `<section class="mine pc${pi}"><div class="mhead">${title}<div class="mstats">${limits}<span class="toks">${img('vp-token.png', '', 'tokimg')}${p.tokens} VP in tokens</span></div><div class="inv">${ringHTML(p, s)}</div></div>
+    <div class="arch"><div class="archlabel">${img('icon-archive.png', '', 'aicon')}Archive</div><div class="acards">${arch}</div></div>
+    <div class="machine">${stations}</div></section>`;
 }
 
 export function board(state, viewer, { highlight = new Set(), theme = 'blueprint', opts = [] } = {}) {
@@ -86,31 +95,34 @@ export function board(state, viewer, { highlight = new Set(), theme = 'blueprint
   const canBuild = new Set(opts.filter((o) => o.action.op === 'build' || o.action.type === 'build').map((o) => 'c:' + o.action.cid));
   const F = (id) => ({ tap: highlight.has(id), hi: pend && highlight.has(id), can: canBuild.has(id) });
   const cp = currentPlayer(rules, state);
-  // Score strip
   const strip = (state.order || []).map((i) => {
     const p = state.players[i], sc = rules.score(state, i);
     return `<div class="sp pc${i}${!state.over && cp === i ? ' now' : ''}" data-tip="p:${i}"><b>${esc(i === me && state.players.filter((q) => !q.bot).length === 1 ? 'You' : p.name.split(' ')[0])}</b><span>${sc.total} VP · ${p.built.length}/16 · L3 ${p.built.filter((g) => card(g).level === 3).length}/4</span></div>`;
   }).join('');
-  // Energy row
-  const row = state.row.map((c, i) => `<button type="button" class="marble ${c}${pend && highlight.has(`e:${c}`) ? ' hi' : ''}" data-tip="e:${c}"${highlight.has(`e:${c}`) ? ` data-target="e:${c}"` : ''} aria-label="${CN[c]}"></button>`).join('')
-    + Array.from({ length: Math.max(0, ROW_SIZE - state.row.length) }, () => '<span class="marble empty"></span>').join('');
+  const row = state.row.map((c) => { const t = highlight.has(`e:${c}`); return `<button type="button" class="marble ${c}${pend && t ? ' hi' : ''}" data-energy="${c}" data-tip="e:${c}"${t ? ` data-target="e:${c}"` : ' tabindex="-1"'} aria-label="${CN[c]} energy"></button>`; }).join('')
+    + Array.from({ length: Math.max(0, ROW_SIZE - state.row.length) }, () => '<span class="marble empty" aria-hidden="true"></span>').join('');
   const disp = COLORS.reduce((a, c) => a + state.dispenser[c], 0);
-  // Research results (only the researching player sees the cards)
   let research = '';
   if (state.pending?.type === 'resolve') {
     const P = state.pending;
     research = P.pi === me
-      ? `<section class="research"><div class="shead"><b>Research: Level ${P.level}</b><span class="sub">File or Build one</span></div><div class="rcards">${P.cards.map((cid) => cardHTML(cid, { ...F(`c:${cid}`), viewer: me, state })).join('')}</div></section>`
-      : `<section class="research"><div class="sub">${esc(state.players[P.pi].name)} is looking at ${P.cards.length} researched gizmos…</div></section>`;
+      ? `<section class="research"><div class="shead"><span class="plaque">${img('icon-research.png', '', 'aicon')}Research · Level ${P.level}</span><span class="sub">File or Build one</span></div><div class="rcards">${P.cards.map((cid) => cardHTML(cid, { ...F(`c:${cid}`), viewer: me, state })).join('')}</div></section>`
+      : `<section class="research"><div class="sub">${img('icon-research.png', '', 'aicon')} ${esc(state.players[P.pi].name)} is looking at ${P.cards.length} researched gizmos…</div></section>`;
   }
-  const levels = [3, 2, 1].map((lv) => `<div class="lrow"><div class="deck l${lv}${highlight.has(`deck:${lv}`) ? ' tap' : ''}" data-tip="deck:${lv}"${highlight.has(`deck:${lv}`) ? ` data-target="deck:${lv}"` : ''}><b>L${lv}</b><span>${state.decks[lv].length}</span></div><div class="lcards n${state.display[lv].length}">${state.display[lv].map((cid) => (cid == null ? '<div class="gz gone"></div>' : cardHTML(cid, { ...F(`c:${cid}`), viewer: me, state }))).join('')}</div></div>`).join('');
+  const levels = [3, 2, 1].map((lv) => { const t = highlight.has(`deck:${lv}`); return `<div class="lrow"><div class="deck l${lv}${t ? ' tap' : ''}" data-tip="deck:${lv}"${t ? ` data-target="deck:${lv}" tabindex="0" role="button" aria-label="Research Level ${lv} deck, ${state.decks[lv].length} left"` : ''}><b>L${lv}</b><span>${state.decks[lv].length}</span></div><div class="lcards n${state.display[lv].length}">${state.display[lv].map((cid) => (cid == null ? '<div class="gz gone" aria-hidden="true"></div>' : cardHTML(cid, { ...F(`c:${cid}`), viewer: me, state }))).join('')}</div></div>`; }).join('');
   const others = state.order.filter((i) => i !== me).map((i) => machineHTML(state, i, me, new Set())).join('');
-  const humansN = state.players.filter((q) => !q.bot).length;
   const turnTxt = state.over ? 'Game over' : cp === me && !state.players[me].bot ? (state.pending?.type === 'chain' ? 'Your turn: chain reaction!' : state.pending?.type === 'resolve' ? 'Your turn: choose from Research' : 'Your turn') : `${esc(state.players[cp].name)} is playing…`;
   return `<div class="gboard theme-${theme}">
-    <div class="banner${cp === me && !state.over ? ' mine' : ''}">${turnTxt}${state.endTriggered && !state.over ? ' · <b>final round</b>' : ''}</div>
-    <div class="strip">${strip}</div>
-    <div class="erow"><div class="mlabel">Energy row <span class="sub">· dispenser ${disp}</span></div><div class="marbles">${row}</div></div>
+    ${['tl', 'tr', 'bl', 'br'].map((k) => img('corner.png', '', `corner ${k}`)).join('')}
+    <div class="top">
+      <div class="globe" data-tip="disp">${img('disp-globe.png', '', 'globeimg')}<span class="dcount" aria-label="Dispenser: ${disp} energy left">${disp}</span></div>
+      <div class="topmain">
+        <div class="banner${cp === me && !state.over ? ' mine' : ''}"><span>${turnTxt}${state.endTriggered && !state.over ? ' · <b>final round</b>' : ''}</span></div>
+        <div class="strip">${strip}</div>
+        <div class="tlabel"><span>Energy row · dispenser ${disp}</span></div>
+        <div class="tube">${img('tube-left.png', '', 'tl')}<div class="tm"><div class="marbles">${row}</div></div>${img('tube-right.png', '', 'tr')}</div>
+      </div>
+    </div>
     ${research}
     <div class="display">${levels}</div>
     ${machineHTML(state, me, me, highlight, F)}
@@ -123,6 +135,9 @@ export function tooltip(state, id, viewer) {
   if (id.startsWith('e:')) {
     const c = id.slice(2);
     return `<b>${CN[c]} energy</b><div>Pick it to add it to your storage. ${state.row.filter((x) => x === c).length} in the row, ${state.dispenser[c]} in the dispenser.</div>`;
+  }
+  if (id === 'disp') {
+    return `<b>Dispenser</b><div>${COLORS.map((c) => `${state.dispenser[c]} ${CN[c]}`).join(' · ')}</div><div class="sub">Picked energy is replaced from here at random; spent energy returns here.</div>`;
   }
   if (id.startsWith('deck:')) {
     const lv = +id.slice(5);
@@ -159,7 +174,7 @@ export function hand() { return []; }
 
 export function playerSummary(state, i) {
   const p = state.players[i], sc = rules.score(state, i), s = stats(p);
-  return `<span class="big">${sc.total}</span> VP · ${p.built.length} gizmos<br>${COLORS.map((c) => `${dot(c)}${p.ring[c]}`).join(' ')} <span class="sub">${sumRing(p.ring)}/${s.storage}</span>`;
+  return `<div class="psum"><span class="big">${sc.total}</span> VP · ${p.built.length} gizmos</div><div class="pinv">${COLORS.map((c) => `<span title="${CN[c]}">${dot(c)}${p.ring[c]}</span>`).join('')}<span class="cap">${sumRing(p.ring)}/${s.storage}</span></div>`;
 }
 
 export function sidebar(state) {
@@ -167,7 +182,11 @@ export function sidebar(state) {
 }
 
 export function legend() {
-  return `<span>${dot('red')}Heat</span><span>${dot('yellow')}Electric</span><span>${dot('blue')}Atomic</span><span>${dot('black')}Battery</span><span>${dot('any')}Any colour</span><span>▲ Upgrade</span><span>⇄ Converter</span><span>▤ File</span><span>◉ Pick</span><span>⚒ Build</span>`;
+  return `${COLORS.map((c) => `<span>${dot(c)}${CN[c].split(' ')[0]}</span>`).join('')}<span>${dot('any')}Any colour</span>${GROUPS.map(([t]) => `<span>${img(`type-${t}.png`, '', 'licon')}${TYPE_NAME[t]}</span>`).join('')}`;
+}
+
+export function brand() {
+  return `<h1 class="logo">${img('logo.png', 'Gizmos', 'logoimg')}</h1>`;
 }
 
 export const rulesHtml = `<p class="legend" style="display:flex">${legend()}</p><p>On your turn take <b>one</b> action:</p>
@@ -182,3 +201,34 @@ export const botNames = {
   first: ['Ada', 'Nikola', 'Hedy', 'Thaddeus', 'Marie', 'Gustave', 'Ottoline', 'Rube', 'Lovelace', 'Archibald', 'Grace', 'Ignatius'],
   last: ['Sprocket', 'Voltwhistle', 'Cogsworth', 'Fizzlebrook', 'Gearhart', 'Wattley', 'Bolton', 'Spindle', 'Flywheel', 'Coilridge'],
 };
+
+// ---------- payment picker ----------
+// Shown in the card sheet when a gizmo costs something. The player sets how
+// many of each colour to spend; converters are applied automatically when
+// needed. The top suggestions keep the energy that fits gizmos you could build next.
+const spendKey = (sp) => COLORS.map((c) => sp[c] | 0).join(',');
+const spendDots = (sp) => COLORS.flatMap((c) => Array.from({ length: sp[c] | 0 }, () => dot(c))).join('') || 'nothing';
+const convNote = (conv) => (conv.length ? `Uses ${conv.map((g) => cardTitle(card(g))).join(', ')}` : '');
+export function payInfo(state, me, a) {
+  const list = allPayments(state, me, a.cid, a.via);
+  return { list, ranked: rankPayments(state, me, a.cid, a.via, list) };
+}
+export function payPicker(state, me, a, sel, custom) {
+  const p = state.players[me], c = card(a.cid), eff = effectiveCost(p, c, a.via);
+  const { list, ranked } = payInfo(state, me, a);
+  if (!sel) sel = { ...ranked[0].spend };
+  const match = list.find((q) => spendKey(q.spend) === spendKey(sel));
+  const over = !match && list.some((q) => COLORS.every((x) => q.spend[x] <= (sel[x] | 0)));
+  const keeps = (sp) => { const k = COLORS.filter((x) => p.ring[x] - sp[x] > 0).map((x) => `${p.ring[x] - sp[x]}${dot(x)}`).join(' '); return k ? `keeps ${k}` : 'keeps nothing'; };
+  const sug = ranked.slice(0, 3).map((q, i) => `<button type="button" class="opt pchoice${spendKey(q.spend) === spendKey(sel) ? ' on' : ''}" data-payset='${JSON.stringify(q.spend)}'><span class="pdots">${spendDots(q.spend)}</span><small>${i === 0 ? 'Best fit · ' : ''}${keeps(q.spend)}${q.conv.length ? ' · ' + esc(convNote(q.conv)) : ''}</small></button>`).join('');
+  const steps = COLORS.filter((x) => p.ring[x]).map((x) => `<div class="pstep">${dot(x)}<span class="pname">${esc(CN[x].split(' ')[0])}</span><button type="button" data-paystep="${x}:-1"${(sel[x] | 0) ? '' : ' disabled'}>−</button><b>${sel[x] | 0}</b><button type="button" data-paystep="${x}:1"${(sel[x] | 0) < p.ring[x] ? '' : ' disabled'}>+</button><span class="sub">of ${p.ring[x]}</span></div>`).join('');
+  const status = match ? `<span class="pok">Pays the ${eff}${match.conv.length ? ` · ${esc(convNote(match.conv))}` : ''}</span>`
+    : over ? `<span class="pbad">That's more than it costs. Take some away.</span>`
+    : `<span class="pbad">Not enough to pay ${costText2(c, eff)} yet.</span>`;
+  const act = match ? esc(JSON.stringify({ ...a, pay: undefined, spend: match.spend })) : '';
+  return `<div class="paybox"><div class="ptitle">Pay ${costText2(c, eff)}${list.length > 1 ? `` : ''}</div>
+    <div class="opts">${sug}</div>
+    <button type="button" class="plink" data-paycustom>${custom ? 'Hide' : 'Choose the energy yourself'}</button>${custom ? `<div class="pcustom">${steps}</div>` : ''}
+    <div class="pstatus">${status}</div>
+    <button type="button" class="primary wide"${match ? ` data-opt="${act}"` : ' disabled'}>${match ? `Build: pay ${spendDots(match.spend)}` : 'Build'}</button></div>`;
+}

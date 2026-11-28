@@ -1,0 +1,80 @@
+/* Shell styling from the supplied artwork pack (img/art), scoped to body.lab:
+   panel textures and frames, logo, inventor portraits, divider, buttons. */
+
+/* Layout: compact sidebar (~260px), flexible board, ~190px controls.
+   Between 900 and 1099px the controls move under the board. */
+@media (min-width:1100px){body.lab .wrap{max-width:1680px;grid-template-columns:260px minmax(0,1fr) 190px;gap:14px;padding:12px 14px}}
+@media (min-width:900px) and (max-width:1099px){
+  body.lab .wrap{max-width:none;grid-template-columns:240px minmax(0,1fr);grid-template-areas:"left center" "left right";gap:12px;padding:10px 12px}
+  body.lab .left{grid-area:left}body.lab .center{grid-area:center}body.lab .right{grid-area:right}
+}
+
+/* The lab is a dark room in both light and dark mode. */
+body.lab,:root[data-theme] body.lab{--ground:#0b1722;--panel:#13263a;--ink:#eef4fa;--muted:#b8cbdc;--line:#4a5f72;--brass:#d8b46a;--warn:#ffa486;--you:#3d8bff}
+body.lab{color:var(--ink);background:#0a1520 url(../img/art/panel-bg.png) center/cover fixed}
+body.lab h2{font-family:Cinzel,Georgia,serif;font-weight:700;color:#e4c68c;letter-spacing:.03em}
+
+/* side panels: panel texture inside the brass frame */
+body.lab .left,body.lab .right{position:relative;padding:10px;background:#0f2133 url(../img/art/panel-bg.png) center/cover;border:10px solid transparent;border-image:url(../img/art/panel-frame.png) 16 / 10px stretch;box-shadow:0 4px 14px #0009}
+@media (min-width:900px){body.lab .left,body.lab .right{max-height:calc(100vh - 24px)}}
+body.lab .logo{margin:-4px -4px 6px;line-height:0}
+body.lab .logoimg{display:block;width:100%;height:auto;border-radius:6px}
+body.lab .turn{font:600 14px Cinzel,Georgia,serif;color:#e4c68c;padding-bottom:4px}
+body.lab .turn.mine{color:#ffe08a}
+body.lab hr.groove{border:0;height:18px;margin:6px 0;background:url(../img/art/divider.png) center/auto 100% no-repeat}
+
+/* player plates: parchment, inventor portrait, colour edge; all values live */
+body.lab .pl{--pc:var(--pc0);display:grid;grid-template-columns:50px minmax(0,1fr);column-gap:8px;align-items:center;color:#2a2116;padding:5px 8px 5px 5px;
+  background:url(../img/art/parchment.png) center/cover;border-left:6px solid var(--pc);border-radius:6px;box-shadow:inset 0 0 0 1px #6b4f2a99,0 0 0 1px #000b,0 2px 5px #0008}
+body.lab .pl::before{content:"";grid-row:1/span 3;align-self:stretch;min-height:62px;border-radius:4px;background:center 20%/cover no-repeat;box-shadow:0 0 0 1px #6b4f2a,0 1px 2px #0007}
+body.lab .pl.c0::before{background-image:url(../img/art/portrait-02.png)}body.lab .pl.c1::before{background-image:url(../img/art/portrait-01.png)}
+body.lab .pl.c2::before{background-image:url(../img/art/portrait-03.png)}body.lab .pl.c3::before{background-image:url(../img/art/portrait-06.png)}
+body.lab .pl.c1{--pc:var(--pc1)}body.lab .pl.c2{--pc:var(--pc2)}body.lab .pl.c3{--pc:var(--pc3)}
+body.lab .pl.now{box-shadow:0 0 0 2.5px #ffd447,0 0 10px #ffd44788}
+body.lab .pl .nm{font:700 14px Bitter,Georgia,serif;display:flex;align-items:center;gap:5px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.lab .pl .tpos{flex:none;font:700 11px Oswald,sans-serif;color:#2b1d08;padding:0 5px;margin:0;border:3px solid transparent;border-image:url(../img/art/button-secondary.png) 14 22 fill / 3px 6px stretch;border-radius:0}
+body.lab .pl .bottag{flex:none;font-size:9.5px;padding:0 3px;color:#6b604c;border-color:#b69b6a}
+body.lab .pl .psum{font-size:12.5px}.pl .big{font:700 19px Oswald,sans-serif}
+body.lab .pl .pinv{display:flex;align-items:center;gap:5px;font-weight:600;font-size:12.5px;flex-wrap:nowrap}
+body.lab .pl .pinv>span{white-space:nowrap;flex:none}
+body.lab .pl .pinv .en{width:15px;height:15px;margin-right:1px}
+body.lab .pl .cap{margin-left:auto;color:#5a4f3b;font-weight:500}
+body.lab .side .sub,body.lab .latest{color:var(--muted)}
+body.lab .linkbtn{color:#e4c68c}
+
+/* buttons: the supplied button art with its sample label removed; real labels on top */
+body.lab button:not(.marble):not(.sw){color:#2b1d08;font-weight:600;text-shadow:0 1px 0 #f6e3b0;background:none;box-shadow:none;border-radius:0;
+  border:7px solid transparent;border-image:url(../img/art/button-secondary.png) 14 24 fill / 7px 13px stretch}
+body.lab button:not(.marble):not(.sw):hover:not(:disabled){filter:brightness(1.08)}
+body.lab button:not(.marble):not(.sw):active{transform:translateY(1px)}
+body.lab button:not(.marble):not(.sw):focus-visible,body.lab select:focus-visible{outline:3px solid #69cfff;outline-offset:2px}
+body.lab button.primary:not(.marble):not(.sw){color:#fff;text-shadow:0 1px 1px #0008;border-image-source:url(../img/art/button-primary.png)}
+body.lab button:not(.marble):not(.sw):disabled,body.lab button.dim:not(.marble):not(.sw){color:#e6e9ec;text-shadow:0 1px 1px #0008;border-image-source:url(../img/art/button-disabled.png);cursor:not-allowed;opacity:.8}
+body.lab button.linkbtn:not(.sw),body.lab button.plink:not(.sw){border:0;border-image:none;padding:2px 0;color:#e4c68c;text-shadow:none;text-decoration:underline}
+body.lab .box button.plink:not(.sw){color:#5a4a2a}
+body.lab select{color:#f1f3f5;background:none;border:6px solid transparent;border-image:url(../img/art/button-disabled.png) 14 24 fill / 6px 12px stretch;border-radius:0}
+body.lab select option{background:#1b2a37;color:#f1e7d0}
+body.lab .setgrid label,body.lab .step{color:var(--muted)}
+body.lab .coach,body.lab .nudge,body.lab .lockmsg{background:#0b1a29;border-color:#b89555}
+body.lab details{background:#0b1a29cc;border:1px solid #b8955599}
+body.lab summary{font-family:Cinzel,Georgia,serif;font-weight:700;color:#e4c68c}
+body.lab .legend{color:var(--muted)}
+body.lab .legend .en{width:16px;height:16px}
+body.lab .licon{height:16px;width:auto;vertical-align:-3px;margin-right:2px}
+
+/* dialogs, tap sheet and tooltips: parchment inside the brass frame */
+body.lab .box,body.lab .tip,body.lab .lobby .card2{--panel:#f3ead6;--ground:#e6dcc4;--ink:#25231e;--muted:#6b604c;--line:#b69b6a;--warn:#9a3a1e;
+  color:var(--ink);background:url(../img/art/parchment.png) center/cover;border:8px solid transparent;border-image:url(../img/art/panel-frame.png) 16 / 8px stretch;box-shadow:0 10px 30px #000b}
+body.lab .box b,body.lab .tip b{color:#3a2a10}
+body.lab .box h2,body.lab .lobby .card2 h2,body.lab .ftitle,body.lab .box h1{color:#4a3410}
+body.lab .modal{background:#030a10b8}
+body.lab .lobby{background:#0b1722 url(../img/art/panel-bg.png) center/cover}
+body.lab .ftitle{font-family:Cinzel,Georgia,serif}
+body.lab .toast{color:#25231e;background:url(../img/art/parchment.png) center/cover;border:1px solid #b89555}
+body.lab .sw{border-color:#f3ead6;box-shadow:0 0 0 1px #6b604c}body.lab .sw.on{box-shadow:0 0 0 2.5px #25231e}
+
+/* payment picker inside the parchment sheet */
+body.lab .pchoice small{color:#5a4a2a;text-shadow:none}
+body.lab .pchoice.on{outline:2.5px solid #1e7a4a;outline-offset:1px}
+body.lab .pstep .pname{color:var(--ink)}
+@media (max-width:899px){body.lab .logo{max-width:300px;margin:0 auto 6px}}

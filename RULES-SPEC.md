@@ -35,10 +35,13 @@ Sources: CMON rulebook and List of Effects (public PDFs) for components and rule
 - Score = gizmo VP + tokens + bonus cards (1 VP per energy held; VP equal to token VP).
 - Ties: most gizmos built, then most energy left, then the player latest in turn order.
 
+## Spot-check by photo (2026-11-20)
+9 display cards and the starting tableau matched the data exactly (L1 pick/draw, L1 converter, L1 build/token, L2 double converter, L2 build/pick x2, L3 build-L2/pick-2, L3 VP-per-token).
+
 ## Please check (against your cards)
 - Level 3 storage upgrade: +4 storage? (?)
 - Level 3 "no more File" = 7 VP, "no more Research" = 8 VP, both cost 4 (?)
-- The two "1 VP per energy" and two "VP equal to tokens" cards: generic, cost 7, 0 VP (?)
+- The two "1 VP per energy" and two "VP equal to tokens" cards: generic, cost 7, 0 VP. Token card confirmed by photo (2026-11-20).
 - Level 3 "Level 2 builds cost 1 less": cost 5, worth 5 (?)
 - Whether VP tokens can run out.
 - The 2nd edition List of Effects mentions generic gizmos with effects like "perform a Pick/File/Research action" and "gain 1–2 VP". This list has those effects only as colour-triggered Build gizmos (?)

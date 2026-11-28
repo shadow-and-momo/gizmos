@@ -8,6 +8,42 @@ Newest first. Each pull request adds its changes under **Unreleased**.
 ### Changed
 ### Fixed
 
+## 0.3.2 — 2026-11-25
+
+### Fixed
+- Converter bug: energy turned into "any colour" was treated as a wildcard that every later converter could read as its own colour, so 1 red could wrongly pay 4 blue. Now "any colour" becomes one chosen colour, and later converters only apply to that colour. Added a regression test for the reported case.
+
+## 0.3.1 — 2026-11-24
+
+### Fixed
+- The energy tube now meets the dispenser globe's own tube exactly (pinned to the globe art's tube rows) instead of sitting lower; the globe's backdrop fades into the board on its top and left edges.
+
+## 0.3.0 — 2026-11-24
+
+### Changed
+- Redesign with the supplied artwork pack (public/img/art): board, panel, parchment and metal textures; brass panel frames; logo; inventor portraits on player plates; energy marble art for every energy shown (row, costs, inventories, legend); dispenser globe feeding a live energy tube; card backs on the decks; level plates, VP medallions and type icons on cards; decorative machine illustrations on wider cards; workstation and machine headers; divider and corner ornaments; button art with live labels.
+- Layout: ~260px sidebar, flexible board, ~190px controls; controls move under the board from 900 to 1099px; phone layout unchanged in order.
+- Removed the placeholder SVG icons and illustrations.
+
+### Notes
+- Artwork prep (scripts/prep-art.py): crops, masks and retouching only — removed the sample labels baked into the button art, erased the painted marbles from the dispenser track (live marbles sit on top), trimmed captions from the logo and dispenser, keyed the dark backdrop out of gears, corner and type icons, cut level plates and a blank VP medallion from the card templates.
+
+## 0.2.1 — 2026-11-24
+
+### Changed
+- Merged the payment picker published from another session (choose which energy to spend, with "best fit" suggestions) into the redesign, and styled it for the lab theme.
+
+## 0.2.0 — 2026-11-24
+
+### Changed
+- Visual redesign, "inventor's lab": blueprint workbench board with brass trim, ivory parchment gizmo cards with energy-coloured tops, glossy energy marbles, a glass dispenser globe and brass energy tube, brass level plates, machine workstations per category (Upgrades, Converters, File, Pick, Build), parchment player panels, gunmetal-and-brass controls, parchment dialogs and tap sheet.
+- New original SVG assets in public/img: UI icon sprite and placeholder machine illustrations per gizmo type (shown on wide cards).
+- Owned gizmos use a compact one-row card; empty workstations collapse on phones.
+
+### Added
+- Keyboard: tappable cards and decks are focusable; Enter/Space acts like a tap.
+- Dispenser tooltip with per-colour counts; dispenser globe shows a proportional sample of what's left.
+
 ## 0.1.0 — 2026-11-19
 
 ### Added
