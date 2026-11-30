@@ -8,6 +8,14 @@ Newest first. Each pull request adds its changes under **Unreleased**.
 ### Changed
 ### Fixed
 
+## 0.4.0 — 2026-11-29
+
+### Added
+- "Done, next player" button: after your move passes the turn in a game with other people, you can end the 10-second undo window early. Pass-and-play's handoff screen offers "Skip the undo wait".
+
+### Changed
+- Stronger Devious bot. The fast player it imagines the rest of the game with was re-tuned by self-play (scripts/tune-policy.mjs): it now values converters and storage less, files less, and weighs points more as the game ends. The tuned player beat the old one 83% of games (2p) and 67% (3p). With it, the new Devious beat the old Devious 6 of 7 games, averaging 41 VP to 32 (best 59).
+
 ## 0.3.3 — 2026-11-29
 
 ### Fixed

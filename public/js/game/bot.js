@@ -11,60 +11,67 @@ import { rules, stats, sumRing } from './rules.js';
 const card = (id) => CARDS[id];
 
 // ---------- fast heuristic player (used inside rollouts) ----------
-// Rough worth of owning a gizmo, given how far the game has gone (left: 1 -> 0).
-function gizmoWorth(c, left) {
+// Weights tuned by self-play (scripts/tune-policy.mjs). left: 1 at the start -> 0 at the end.
+export const PW = {
+  token: 3, pick: 2.2, draw: 1.6, act: 2.5, conv: 0.53, stor: 0.13, file: 0.34, res: 0.4, disc: 2.5, noFile: 1.51, noRes: 1,
+  buildMin: 1.79, spend: 0, fileMin: 99, fileL3: 0, l3: 0, endVp: 1,
+};
+function gizmoWorth(c, left, W = PW) {
   let w = c.vp;
-  if (c.fx) w += left * (c.fx.token ? 3 * c.fx.token : c.fx.pick ? 2.2 * c.fx.pick : c.fx.draw ? 1.6 * c.fx.draw : 2.5);
-  if (c.conv) w += left * 2.2 * c.conv.length;
+  if (c.fx) w += left * (c.fx.token ? W.token * c.fx.token : c.fx.pick ? W.pick * c.fx.pick : c.fx.draw ? W.draw * c.fx.draw : W.act);
+  if (c.conv) w += left * W.conv * c.conv.length;
   if (c.up) {
     const u = c.up;
-    w += left * ((u.storage || 0) * 0.6 + (u.file || 0) * 1.2 + (u.research || 0) * 0.4 + ((u.archiveDiscount || 0) + (u.researchDiscount || 0) + (u.l2Discount || 0)) * 2.5);
-    if (u.noFile) w -= 1.5 * left;
-    if (u.noResearch) w -= 1 * left;
+    w += left * ((u.storage || 0) * W.stor + (u.file || 0) * W.file + (u.research || 0) * W.res + ((u.archiveDiscount || 0) + (u.researchDiscount || 0) + (u.l2Discount || 0)) * W.disc);
+    if (u.noFile) w -= W.noFile * left;
+    if (u.noResearch) w -= W.noRes * left;
   }
+  if (c.level === 3) w += W.l3;
+  // late in the game only points matter
+  w += W.endVp * (1 - left) * c.vp;
   return w;
 }
 function progress(state) {
   return Math.max(...state.players.map((q) => Math.max(q.built.filter((g) => card(g).level === 3).length / 4, q.built.length / 16)));
 }
 // Which colours this player wants: the colours of the gizmos it would most like to build.
-function wantedColors(state, pi, left) {
+function wantedColors(state, pi, left, W = PW) {
   const p = state.players[pi], want = { red: 0, yellow: 0, blue: 0, black: 0 };
   const pool = [...p.archive.map((g) => [g, 1.5]), ...[1, 2, 3].flatMap((lv) => state.display[lv].filter((x) => x != null).map((g) => [g, 1]))];
   for (const [g, k] of pool) {
     const c = card(g);
     const need = c.color === 'any' ? 0 : Math.max(0, c.cost - p.ring[c.color]);
-    const v = (gizmoWorth(c, left) / Math.max(1, c.cost)) * k / (1 + need * 0.5);
+    const v = (gizmoWorth(c, left, W) / Math.max(1, c.cost)) * k / (1 + need * 0.5);
     if (c.color === 'any') COLORS.forEach((x) => (want[x] += v / 4)); else want[c.color] += v;
   }
   return want;
 }
 
-export function fastPolicy(state, pi, eps = 0.08) {
+export function fastPolicy(state, pi, eps = 0.08, W = PW) {
   const opts = options(rules, state, pi).filter((o) => o.ok);
   if (opts.length <= 1) return opts[0];
   if (Math.random() < eps) {
-    // occasional exploration, but never "take nothing"/"finish" over a free benefit
     const useful = opts.filter((o) => !(o.action.end || o.action.op === 'none'));
     if (useful.length) return useful[Math.floor(Math.random() * useful.length)];
   }
   const left = 1 - progress(state);
   const p = state.players[pi];
   const P = state.pending;
-  const buildScore = (o) => { const c = card(o.action.cid); const spent = o.action.pay != null ? 0 : 0; return gizmoWorth(c, left) - spent; };
+  const worth = (cid) => gizmoWorth(card(cid), left, W);
+  const buildScore = (o) => worth(o.action.cid) - W.spend * card(o.action.cid).cost;
 
   if (P?.type === 'chain') {
-    const want = wantedColors(state, pi, left);
+    const want = wantedColors(state, pi, left, W);
     let best = null, bv = -1;
     for (const o of opts) {
       const a = o.action;
       let v = 0;
       if (a.end) v = 0.01;
       else if (a.op === 'token') v = 10;
-      else if (a.op === 'build') v = 9 + gizmoWorth(card(a.cid), left);
+      else if (a.op === 'build') v = 9 + worth(a.cid);
       else if (a.op === 'draw') v = 6;
       else if (a.op === 'pick') v = 5 + want[a.color];
-      else if (a.op === 'file') v = 3 + gizmoWorth(card(a.cid), left) * 0.5;
+      else if (a.op === 'file') v = 3 + worth(a.cid) * 0.5;
       else if (a.op === 'research') v = 1;
       if (v > bv) { bv = v; best = o; }
     }
@@ -74,22 +81,27 @@ export function fastPolicy(state, pi, eps = 0.08) {
     const builds = opts.filter((o) => o.action.op === 'build');
     if (builds.length) return builds.reduce((a, b) => (buildScore(b) > buildScore(a) ? b : a));
     const files = opts.filter((o) => o.action.op === 'file');
-    if (files.length) return files.reduce((a, b) => (gizmoWorth(card(b.action.cid), left) > gizmoWorth(card(a.action.cid), left) ? b : a));
+    if (files.length) return files.reduce((a, b) => (worth(b.action.cid) > worth(a.action.cid) ? b : a));
     return opts.find((o) => o.action.op === 'none') || opts[0];
   }
-  // Main action: build the best thing affordable if it's worth it, else gather energy.
+  // Main action.
   const builds = opts.filter((o) => o.action.type === 'build');
   if (builds.length) {
     const b = builds.reduce((a, x) => (buildScore(x) > buildScore(a) ? x : a));
-    if (buildScore(b) >= 1.5 || sumRing(p.ring) >= stats(p).storage - 1) return b;
+    if (buildScore(b) >= W.buildMin || sumRing(p.ring) >= stats(p).storage - 1) return b;
+  }
+  // Reserve a valuable gizmo we can't afford yet.
+  const files = opts.filter((o) => o.action.type === 'file');
+  if (files.length) {
+    const f = files.reduce((a, b) => (worth(b.action.cid) + W.fileL3 * (card(b.action.cid).level === 3) > worth(a.action.cid) + W.fileL3 * (card(a.action.cid).level === 3) ? b : a));
+    if (worth(f.action.cid) + W.fileL3 * (card(f.action.cid).level === 3) >= W.fileMin) return f;
   }
   const picks = opts.filter((o) => o.action.type === 'pick');
   if (picks.length) {
-    const want = wantedColors(state, pi, left);
+    const want = wantedColors(state, pi, left, W);
     return picks.reduce((a, b) => (want[b.action.color] > want[a.action.color] ? b : a));
   }
-  const files = opts.filter((o) => o.action.type === 'file');
-  if (files.length) return files.reduce((a, b) => (gizmoWorth(card(b.action.cid), left) > gizmoWorth(card(a.action.cid), left) ? b : a));
+  if (files.length) return files.reduce((a, b) => (worth(b.action.cid) > worth(a.action.cid) ? b : a));
   if (builds.length) return builds[0];
   return opts.find((o) => o.action.type === 'research') || opts[0];
 }

@@ -267,6 +267,8 @@ function renderRight() {
   let h = '';
   const showUndo = A.undo.length && (!A.online || A.undoOwner === me) && (!A.undoDeadline || Date.now() < A.undoDeadline);
   if (showUndo) h += `<button type="button" class="undo" data-act="undo">Undo ${A.online || humans() === 1 ? 'my last move' : `${esc(st.players[A.undoOwner]?.name)}'s last move`}${A.undoDeadline ? ` <b class="usecs"></b><span class="ubar" style="animation-duration:${A.undoDeadline - Date.now()}ms"></span>` : ''}</button>`;
+  // The mover can close the undo window early so the next player can go now.
+  if (showUndo && A.undoDeadline) h += `<button type="button" class="primary endundo" data-act="endUndo">Done, next player</button>`;
   h += '<div id="nudge"></div>';
   if (coachOn()) h += `<div class="coach"><b>Coach</b><br>${esc(fmt(A.coachText)).replace(/\n/g, '<br>')}</div>`;
   const hand = () => (def.noHand ? '' : `<hr class="groove"><h2>Your hand</h2>${handHTML(false)}`);
@@ -381,7 +383,7 @@ function renderModal() {
   if (A.modal === 'setup') m.innerHTML = setupHTML();
   else if (A.modal === 'final') m.innerHTML = finalHTML();
   else if (A.modal === 'sheet') m.innerHTML = sheetHTML();
-  else if (A.modal === 'handoff') m.innerHTML = `<div class="modal solid"><div class="box"><h2>${esc(A.S.players[currentPlayer(def, A.S)].name)}, you're up</h2><p>Pass the device. Your hand stays hidden until you tap below.</p><button type="button" class="primary" data-act="takeTurn">Show my hand</button></div></div>`;
+  else if (A.modal === 'handoff') m.innerHTML = `<div class="modal solid"><div class="box"><h2>${esc(A.S.players[currentPlayer(def, A.S)].name)}, you're up</h2><p>Pass the device. Your hand stays hidden until you tap below.</p><div class="row"><button type="button" class="primary" data-act="takeTurn">Show my hand</button>${A.undoDeadline ? '<button type="button" data-act="endUndo">Skip the undo wait</button>' : ''}</div></div></div>`;
   else if (A.modal === 'log') m.innerHTML = `<div class="modal"><div class="box logbox" role="dialog" aria-modal="true" aria-label="Full game log"><div class="row" style="justify-content:space-between"><h2>Full game log</h2><button type="button" data-act="closeModal">Close</button></div><ol class="flog">${A.S.log.map((e) => `<li class="${e.kind || ''}">${esc(fmt(e.text))}</li>`).join('')}</ol></div></div>`;
   else m.innerHTML = '';
   const l = m.querySelector('.flog'); if (l) l.scrollTop = l.scrollHeight;
@@ -409,6 +411,11 @@ function cardTip(idx) {
 const H = {
   newGame() { if (A.online && A.net) return A.net.toLobby(); openSetup(); },
   start() { startOffline(); },
+  endUndo() {
+    if (!A.S || !A.undoDeadline) return;
+    A.undo = []; A.undoDeadline = 0; delete A.S.lockUntil; delete A.S.lockBy;
+    changed(true);
+  },
   resume() { const v = loadSaved(); if (v) begin(v.state, { view: v.view }); },
   closeModal() { A.modal = null; A.pay = null; render(); schedule(); },
   noop() {},
