@@ -13,6 +13,13 @@ const UNDO_MS = 10000, NUDGE_MS = 120000, BOT_DELAY = 650;
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+// Games on this device are saved after every move so they survive a reload.
+// (Online games live in Firestore instead.)
+const SAVE_KEY = () => `save-${def.id || 'game'}`;
+function saveLocal() { if (A.S && !A.online) store.set(SAVE_KEY(), JSON.stringify({ schema: def.schema, view: A.view, state: A.S })); }
+function loadSaved() {
+  try { const v = JSON.parse(store.get(SAVE_KEY(), 'null')); return v && v.schema === def.schema && v.state && !v.state.over ? v : null; } catch { return null; }
+}
 const ORD = ['1st', '2nd', '3rd', '4th', '5th', '6th'];
 
 export const A = {
@@ -62,7 +69,7 @@ export function begin(state, { view = 0, online = false, isHost = true } = {}) {
   A.undo = []; A.undoOwner = null; A.undoDeadline = 0; A.modal = null; A.lastLog = -1;
   A.coachSeen = {}; A.myTurns = {}; A.coachText = ''; resetPick();
   if (!online && humans() > 1) A.view = firstHumanToMove();
-  render(); schedule();
+  saveLocal(); render(); schedule();
 }
 
 function firstHumanToMove() {
@@ -100,7 +107,7 @@ export function changed(local) {
   const st = A.S, cp = currentPlayer(def, st);
   if (!A.online && humans() > 1 && !st.over && isHuman(cp) && cp !== A.view) A.modal = 'handoff';
   if (st.over && A.modal !== 'final' && A.modal !== 'hidden-final') A.modal = 'final';
-  render(); schedule();
+  saveLocal(); render(); schedule();
 }
 
 function undo() {
@@ -111,7 +118,7 @@ function undo() {
   A.view = A.undoOwner; A.modal = null; resetPick();
   A.coachText = 'Move undone.';
   if (A.online && A.net) A.net.push(true);
-  render(); schedule();
+  saveLocal(); render(); schedule();
 }
 
 export function schedule() {
@@ -366,7 +373,7 @@ function setupHTML() {
    <p>Bot strength</p><div class="row"><button type="button" class="${sel(s.bot === 'devious')}" data-set="bot:devious">Devious</button><button type="button" class="${sel(s.bot === 'normal')}" data-set="bot:normal">Normal</button></div>
    <p>Coach and hints</p><div class="row"><button type="button" class="${sel(s.coach)}" data-set="coach:on">On</button><button type="button" class="${sel(!s.coach)}" data-set="coach:off">Off</button></div>
    <p class="sub">Coach, bot strength and colours are locked once the game starts.</p>
-   <div class="row"><button type="button" class="primary wide" data-act="start">Start game</button>${A.S && !A.S.over ? '<button type="button" data-act="closeModal">Keep playing</button>' : ''}</div></div></div>`;
+   <div class="row"><button type="button" class="primary wide" data-act="start">Start game</button>${A.S && !A.S.over ? '<button type="button" data-act="closeModal">Keep playing</button>' : !A.S && loadSaved() ? '<button type="button" data-act="resume">Resume your game</button>' : ''}</div></div></div>`;
 }
 
 function renderModal() {
@@ -402,6 +409,7 @@ function cardTip(idx) {
 const H = {
   newGame() { if (A.online && A.net) return A.net.toLobby(); openSetup(); },
   start() { startOffline(); },
+  resume() { const v = loadSaved(); if (v) begin(v.state, { view: v.view }); },
   closeModal() { A.modal = null; A.pay = null; render(); schedule(); },
   noop() {},
   showFinal() { A.modal = 'final'; render(); },

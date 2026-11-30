@@ -96,40 +96,62 @@ function refillSlot(state, level, slot) {
 // ---------- paying for a gizmo ----------
 // Each converter card can be used once per turn (both of its formulas if it has two).
 // Search: which marbles to spend, then whether converters can turn them into the cost.
-function bestUnits(tokens, target, forms) {
+// Results repeat a lot (same colour/cost across cards and rollouts), so cache them.
+const UNITS_CACHE = new Map();
+function bestUnits(tokens, target, forms, need = Infinity) {
+  const ck = COLORS.map((c) => tokens[c]).join(',') + target + need + forms.map((f) => f.gid + f.from + f.to).join(';');
+  const hit = UNITS_CACHE.get(ck);
+  if (hit) return hit;
+  if (UNITS_CACHE.size > 20000) UNITS_CACHE.clear();
+  const res = bestUnitsSearch(tokens, target, forms, need);
+  UNITS_CACHE.set(ck, res);
+  return res;
+}
+function bestUnitsSearch(tokens, target, forms, need) {
   // tokens: {red,yellow,blue,black}; forms: [{gid, from, to}]
   // "Any colour" means the player picks ONE colour at conversion time; the
   // energy then is that colour for every later converter (no wildcards).
   let best = { units: -1, used: [] };
   const value = (t) => (target === 'any' ? COLORS.reduce((a, c) => a + t[c], 0) : t[target]);
+  // Memo on (energy counts, SET of converters used): the order they were used
+  // in doesn't matter, so permutations are explored once (was exponential).
   const seen = new Set();
-  const dfs = (t, usedF) => {
-    const key = COLORS.map((c) => t[c]).join(',') + '|' + usedF.join(',');
+  const gidsOf = (mask) => [...new Set(forms.filter((_, i) => mask & (1 << i)).map((f) => f.gid))];
+  let done = false;
+  const dfs = (t, mask) => {
+    if (done) return;
+    const key = COLORS.map((c) => t[c]).join(',') + '|' + mask;
     if (seen.has(key)) return;
     seen.add(key);
-    const v = value(t), gids = [...new Set(usedF.map((i) => forms[i].gid))];
-    if (v > best.units || (v === best.units && gids.length < best.used.length)) best = { units: v, used: gids };
+    const v = value(t);
+    if (v > best.units) best = { units: v, used: gidsOf(mask) };
+    else if (v === best.units) { const g = gidsOf(mask); if (g.length < best.used.length) best = { units: v, used: g }; }
+    if (v >= need) { done = true; return; } // enough to pay: stop (search tries fewer converters first)
     forms.forEach((f, i) => {
-      if (usedF.includes(i)) return;
+      if (mask & (1 << i)) return;
+      const m2 = mask | (1 << i);
       const srcs = f.from === 'any' ? COLORS : [f.from];
       for (const src of srcs) {
         if (!t[src]) continue;
         if (f.to === 'double') {
           const n = { ...t }; n[src] += 1; // 1 of a colour becomes 2 of that colour
-          dfs(n, [...usedF, i]);
+          dfs(n, m2);
         } else {
           // recolour: never useful for generic costs or for energy already of the target colour
           if (target === 'any' || src === target) continue;
-          for (const to of COLORS) {
+          // only recolour into the cost colour or a colour an unused doubler/recolourer consumes
+          const useful = new Set([target]);
+          forms.forEach((g, j) => { if (!(m2 & (1 << j)) && g.from !== 'any') useful.add(g.from); });
+          for (const to of useful) {
             if (to === src) continue;
             const n = { ...t }; n[src]--; n[to]++;
-            dfs(n, [...usedF, i]);
+            dfs(n, m2);
           }
         }
       }
     });
   };
-  dfs({ ...tokens }, []);
+  dfs({ ...tokens }, 0);
   return best;
 }
 
@@ -152,7 +174,7 @@ export function payments(state, pi, cid, via) {
   const target = c.color, ring = p.ring, found = [];
   const works = (s) => {
     if (!forms.length) return target === 'any' ? sumRing(s) >= cost ? { units: sumRing(s), used: [] } : null : s[target] >= cost ? { units: s[target], used: [] } : null;
-    const b = bestUnits(s, target, forms);
+    const b = bestUnits(s, target, forms, cost);
     return b.units >= cost ? b : null;
   };
   const rec = (i, s, n) => {
@@ -186,7 +208,7 @@ export function allPayments(state, pi, cid, via) {
     const forms = sub.flatMap((g) => card(g).conv.map((f) => ({ gid: g, ...f })));
     const works = (s) => {
       if (!forms.length) return (target === 'any' ? sumRing(s) : s[target]) >= cost ? { used: [] } : null;
-      const b = bestUnits(s, target, forms);
+      const b = bestUnits(s, target, forms, cost);
       return b.units >= cost ? b : null;
     };
     const rec = (i, s, n) => {

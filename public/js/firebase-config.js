@@ -2,11 +2,4 @@
 // (Firebase console > Project settings > Your apps > Web app).
 // Leave as null for offline-only play. The web config is public by design;
 // security comes from firestore.rules.
-export const firebaseConfig = {
-  projectId: "gizmos-shadow-momo",
-  appId: "1:139364422472:web:471a1584aece531c0c197d",
-  storageBucket: "gizmos-shadow-momo.firebasestorage.app",
-  apiKey: "AIzaSyBIcR8sxA2K23RZIhzbpfeHzWcUSXBxan4",
-  authDomain: "gizmos-shadow-momo.firebaseapp.com",
-  messagingSenderId: "139364422472",
-};
+export const firebaseConfig = null;

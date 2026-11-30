@@ -8,6 +8,14 @@ Newest first. Each pull request adds its changes under **Unreleased**.
 ### Changed
 ### Fixed
 
+## 0.3.3 — 2026-11-29
+
+### Fixed
+- Devious bots could freeze ("stuck"): the payment search from 0.3.2 grew exponentially with the number of converters, and the bot's look-ahead games reach positions with many. The search now ignores converter order, stops once the cost is covered, only recolours into colours that can still matter, and caches results (9 converters: ~0.4 s → ~60 ms per move list). Look-ahead games also stop at the bot's time limit, so a decision can't overrun it.
+
+### Added
+- Games on this device save after every move; after a reload the setup screen offers "Resume your game". (Online games already persist.)
+
 ## 0.3.2 — 2026-11-25
 
 ### Fixed

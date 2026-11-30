@@ -99,10 +99,11 @@ function hide(state) {
   const s = structuredClone(state);
   return rules.determinize(s);
 }
-export function rollout(state, pi, cap = 4000) {
+export function rollout(state, pi, cap = 4000, deadline = Infinity) {
   const s = state;
   let guard = 0;
   while (!s.over && guard++ < cap) {
+    if ((guard & 7) === 0 && Date.now() > deadline) break; // never overrun the thinking budget
     const cp = currentPlayer(rules, s);
     const o = fastPolicy(s, cp);
     if (!o || !act(rules, s, cp, o.action).ok) break;
@@ -127,7 +128,8 @@ export function mcChoose(state, pi, { budgetMs = 1500, maxCands = 10 } = {}) {
   const h = fastPolicy(state, pi, 0);
   const hk = h && JSON.stringify(h.action);
   cands = [...cands.slice(0, maxCands), ...cands.slice(maxCands).filter((c) => JSON.stringify(c.o.action) === hk)];
-  const run = (c) => { const s = hide(state); act(rules, s, pi, c.o.action); c.sum += rollout(s, pi); c.n++; };
+  const deadline = t0 + budgetMs + 150;
+  const run = (c) => { const s = hide(state); act(rules, s, pi, c.o.action); c.sum += rollout(s, pi, 4000, deadline); c.n++; };
   let per = 2;
   while (cands.length > 1 && Date.now() - t0 < budgetMs) {
     for (const c of cands) { for (let k = 0; k < per && Date.now() - t0 < budgetMs; k++) run(c); }
