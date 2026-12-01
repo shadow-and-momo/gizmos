@@ -15,6 +15,8 @@ const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 // Games on this device are saved after every move so they survive a reload.
 // (Online games live in Firestore instead.)
+const BOT_LEVELS = () => def.botLevels || [['devious', 'Devious'], ['normal', 'Normal']];
+const levelName = (l) => (BOT_LEVELS().find(([k]) => k === l) || [l, l.charAt(0).toUpperCase() + l.slice(1)])[1];
 const SAVE_KEY = () => `save-${def.id || 'game'}`;
 // ---------- personal stats (this device) ----------
 const STATS_KEY = () => `stats-${def.id || 'game'}`;
@@ -47,9 +49,9 @@ function statsHTML() {
   let streak = 0; for (let i = games.length - 1; i >= 0 && games[i].won; i--) streak++;
   const tiles = [['Games', games.length], ['Wins', wins], ['Win rate', pct(wins, games.length)], ['Average', avg(games.map((g) => g.score))], ['Best', games.length ? Math.max(...games.map((g) => g.score)) : '–'], ['Win streak', streak]];
   const groups = {};
-  for (const g of games) { const k = `${g.online ? 'Online' : g.level === 'normal' ? 'Normal bots' : 'Devious bots'} · ${g.n}p`; (groups[k] = groups[k] || []).push(g); }
+  for (const g of games) { const k = `${g.online ? 'Online' : levelName(g.level) + ' bots'} · ${g.n}p`; (groups[k] = groups[k] || []).push(g); }
   const rows = Object.entries(groups).sort().map(([k, gs]) => `<tr><td>${esc(k)}</td><td class="num">${gs.length}</td><td class="num">${pct(gs.filter((g) => g.won).length, gs.length)}</td><td class="num">${avg(gs.map((g) => g.score))}</td><td class="num">${Math.max(...gs.map((g) => g.score))}</td></tr>`).join('');
-  const recent = games.slice(-10).reverse().map((g) => `<tr><td>${new Date(g.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</td><td>${g.online ? 'Online' : g.level === 'normal' ? 'Normal' : 'Devious'} · ${g.n}p</td><td class="num"><b>${g.score}</b>${g.pb ? ' ★' : ''}</td><td class="num">${g.place === 1 ? '1st' : g.place === 2 ? '2nd' : g.place === 3 ? '3rd' : g.place + 'th'}</td><td class="num">${g.won ? `+${g.score - g.best}` : g.score - g.best}</td></tr>`).join('');
+  const recent = games.slice(-10).reverse().map((g) => `<tr><td>${new Date(g.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</td><td>${g.online ? 'Online' : levelName(g.level)} · ${g.n}p</td><td class="num"><b>${g.score}</b>${g.pb ? ' ★' : ''}</td><td class="num">${g.place === 1 ? '1st' : g.place === 2 ? '2nd' : g.place === 3 ? '3rd' : g.place + 'th'}</td><td class="num">${g.won ? `+${g.score - g.best}` : g.score - g.best}</td></tr>`).join('');
   return `<div class="modal" data-act="closeModal"><div class="box statsbox" data-act="noop" role="dialog" aria-modal="true" aria-label="My stats"><h2>My stats</h2>
    ${games.length ? `<div class="stiles">${tiles.map(([k, v]) => `<div class="stile"><b>${v}</b><span>${k}</span></div>`).join('')}</div>
    <h3>By opponents</h3><div class="scroll"><table class="stab"><thead><tr><th>Against</th><th class="num">Games</th><th class="num">Win %</th><th class="num">Avg</th><th class="num">Best</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -420,7 +422,7 @@ function setupHTML() {
    <p>Players</p><div class="row">${counts.map((n) => `<button type="button" class="${sel(s.n === n)}" data-set="n:${n}">${n}</button>`).join('')}</div>
    <p>People (the rest are bots; people take turns on this device)</p><div class="row">${Array.from({ length: s.n }, (_, i) => i + 1).map((h) => `<button type="button" class="${sel(s.h === h)}" data-set="h:${h}">${h}</button>`).join('')}</div>
    <p>${s.h > 1 ? 'Colours' : 'Your colour'}</p>${colorRows}
-   <p>Bot strength</p><div class="row"><button type="button" class="${sel(s.bot === 'devious')}" data-set="bot:devious">Devious</button><button type="button" class="${sel(s.bot === 'normal')}" data-set="bot:normal">Normal</button></div>
+   <p>Bot strength</p><div class="row">${BOT_LEVELS().map(([k, nm]) => `<button type="button" class="${sel(s.bot === k)}" data-set="bot:${k}">${nm}</button>`).join('')}</div>
    <p>Coach and hints</p><div class="row"><button type="button" class="${sel(s.coach)}" data-set="coach:on">On</button><button type="button" class="${sel(!s.coach)}" data-set="coach:off">Off</button></div>
    <p class="sub">Coach, bot strength and colours are locked once the game starts.</p>
    <div class="row"><button type="button" class="primary wide" data-act="start">Start game</button>${A.S && !A.S.over ? '<button type="button" data-act="closeModal">Keep playing</button>' : !A.S && loadSaved() ? '<button type="button" data-act="resume">Resume your game</button>' : ''}</div></div></div>`;

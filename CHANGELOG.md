@@ -8,6 +8,16 @@ Newest first. Each pull request adds its changes under **Unreleased**.
 ### Changed
 ### Fixed
 
+## 0.6.0 — 2026-12-01
+
+### Added
+- Brutal bots: same look-ahead as Devious but ~3x the thinking time (about 4 s per move) and more candidate moves. Brutal beat the new Devious 7 of 10 test games.
+- Coach tips from published strategy guides (build-triggered engines first, colour synergy, early upgrades and Level 1 converters, build over file, the 16-gizmo race, Level 3 finishers when behind).
+
+### Changed
+- Devious plans with strategy-guide priorities: build-triggered effects over pick- and file-triggered ones, and same-colour synergy; re-tuned by self-play. New Devious beat the previous one 8 of 12. See STRATEGY.md.
+- Bot strength choices come from the game (`def.botLevels`), in setup and the online lobby.
+
 ## 0.5.0 — 2026-12-01
 
 ### Added

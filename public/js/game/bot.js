@@ -13,12 +13,29 @@ const card = (id) => CARDS[id];
 // ---------- fast heuristic player (used inside rollouts) ----------
 // Weights tuned by self-play (scripts/tune-policy.mjs). left: 1 at the start -> 0 at the end.
 export const PW = {
-  token: 3, pick: 2.2, draw: 1.6, act: 2.5, conv: 0.53, stor: 0.13, file: 0.34, res: 0.4, disc: 2.5, noFile: 1.51, noRes: 1,
-  buildMin: 1.79, spend: 0, fileMin: 99, fileL3: 0, l3: 0, endVp: 1,
+  token: 3, pick: 2.2, draw: 1.6, act: 2.5, conv: 0.53, stor: 0.13, file: 0.34, res: 0.4, disc: 3.19, noFile: 1.51, noRes: 1,
+  buildMin: 2.32, spend: 0, fileMin: 99, fileL3: 0, l3: 0, endVp: 1,
+  // From strategy guides (BGA tips, BGA forum, CardsRealm): build-triggered effects
+  // matter most, then pick-triggered, then file-triggered; same-colour synergy;
+  // pace (each build moves you toward the 16-gizmo end).
+  trigBuild: 1.3, trigPick: 1, trigFile: 0.6, syn: 0.8, pace: 0,
 };
-function gizmoWorth(c, left, W = PW) {
-  let w = c.vp;
-  if (c.fx) w += left * (c.fx.token ? W.token * c.fx.token : c.fx.pick ? W.pick * c.fx.pick : c.fx.draw ? W.draw * c.fx.draw : W.act);
+function gizmoWorth(c, left, W = PW, p = null) {
+  let w = c.vp + W.pace * (1 - left * 0.5);
+  if (c.fx) {
+    const trig = c.type === 'build' ? W.trigBuild : c.type === 'pick' ? W.trigPick : c.type === 'file' ? W.trigFile : 1;
+    w += left * trig * (c.fx.token ? W.token * c.fx.token : c.fx.pick ? W.pick * c.fx.pick : c.fx.draw ? W.draw * c.fx.draw : W.act);
+  }
+  if (p && W.syn) {
+    // building this colour fires my build-on-colour gizmos; a build trigger on colours I already own pays off more
+    let m = 0;
+    for (const g of p.built) {
+      const b = card(g);
+      if (b.type === 'build' && b.on?.colors && (c.color === 'any' || b.on.colors.includes(c.color))) m++;
+      if (c.type === 'build' && c.on?.colors && (b.color === 'any' || c.on.colors.includes(b.color))) m += 0.5 * left;
+    }
+    w += W.syn * m;
+  }
   if (c.conv) w += left * W.conv * c.conv.length;
   if (c.up) {
     const u = c.up;
@@ -57,7 +74,7 @@ export function fastPolicy(state, pi, eps = 0.08, W = PW) {
   const left = 1 - progress(state);
   const p = state.players[pi];
   const P = state.pending;
-  const worth = (cid) => gizmoWorth(card(cid), left, W);
+  const worth = (cid) => gizmoWorth(card(cid), left, W, p);
   const buildScore = (o) => worth(o.action.cid) - W.spend * card(o.action.cid).cost;
 
   if (P?.type === 'chain') {
@@ -105,6 +122,12 @@ export function fastPolicy(state, pi, eps = 0.08, W = PW) {
   if (builds.length) return builds[0];
   return opts.find((o) => o.action.type === 'research') || opts[0];
 }
+
+// Thinking budgets per strength (ms per decision; in-turn choices get less).
+export const LEVELS = {
+  devious: { main: 1200, quick: 400, cands: 10 },
+  brutal: { main: 4000, quick: 1200, cands: 14 },
+};
 
 // ---------- rollouts ----------
 function hide(state) {

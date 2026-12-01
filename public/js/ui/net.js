@@ -103,7 +103,7 @@ export function init(api) {
       <div class="row"><button type="button" class="primary" data-lb="copy">Copy invite link</button><button type="button" data-lb="home">Leave</button></div>
       <h2>Seats</h2>${seats.map(row).join('')}${me < 0 ? `<h2>Your name</h2><input id="lb-name" maxlength="20" value="${e(getName())}">` : ''}
       ${A.isHost ? `<h2>Players</h2><div class="row">${counts.map((n) => `<button type="button" class="${on(seats.length === n)}" data-lb="size" data-n="${n}">${n}</button>`).join('')}</div>
-      <h2>Bot strength</h2><div class="row"><button type="button" class="${on(set.botLevel !== 'normal')}" data-lb="setting" data-k="botLevel" data-v="devious">Devious</button><button type="button" class="${on(set.botLevel === 'normal')}" data-lb="setting" data-k="botLevel" data-v="normal">Normal</button></div>
+      <h2>Bot strength</h2><div class="row">${(def.botLevels || [['devious', 'Devious'], ['normal', 'Normal']]).map(([k, nm]) => `<button type="button" class="${on((set.botLevel || 'devious') === k)}" data-lb="setting" data-k="botLevel" data-v="${k}">${nm}</button>`).join('')}</div>
       <h2>Coach and hints</h2><div class="row"><button type="button" class="${on(set.coach)}" data-lb="setting" data-k="coach" data-v="on">On</button><button type="button" class="${on(!set.coach)}" data-lb="setting" data-k="coach" data-v="off">Off</button></div>
       <p class="sub">Open seats become bots when you start. Bots play from your browser, so keep the game open. Settings lock once the game starts.</p>
       <button type="button" class="primary wide" data-lb="start">Start game</button>` : '<p class="sub">Waiting for the host to start.</p>'}

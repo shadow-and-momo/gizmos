@@ -654,6 +654,23 @@ export const rules = {
     if (p.archive.length === 0 && !s.noFile) tips.push({ id: 'file', pri: 3, text: 'Filing reserves a gizmo you want and fires your starting gizmo (draw 1 energy).' });
     const l3 = p.built.filter((g) => card(g).level === 3).length;
     if (l3 >= 2) tips.push({ id: 'l3-' + l3, pri: 6, text: `You have ${l3} Level 3 gizmos; the 4th one ends the game.` });
+    // Advice from strategy guides (BGA tips page and forum, CardsRealm)
+    const mine = (t) => p.built.filter((g) => card(g).type === t);
+    const myTurns = Math.floor(state.turn / state.order.length);
+    if (myTurns <= 4 && !mine('build').length) {
+      const bp = displayCards(state).find((g) => card(g).type === 'build' && card(g).fx?.pick);
+      if (bp) tips.push({ id: 'guide-buildpick', pri: 5, text: `Strong players start with "Build → pick" gizmos (like the ${cardTitle(card(bp))}); then "Pick → draw". "File → pick" is the weakest engine.` });
+    }
+    const myBuildColors = new Set(mine('build').flatMap((g) => card(g).on?.colors || []));
+    const syn = builds.find((o) => myBuildColors.has(card(o.action.cid).color));
+    if (syn) tips.push({ id: 'guide-syn-' + syn.action.cid, pri: 6, text: `Building the ${cardTitle(card(syn.action.cid))} fires your matching Build gizmos. Stacking one colour is how engines snowball.` });
+    if (myTurns >= 4 && mine('upgrade').length === 0) tips.push({ id: 'guide-upg', pri: 4, text: 'Experienced players get at least two Upgrades, early: more storage keeps your engine from stalling.' });
+    if (myTurns <= 6 && !mine('converter').length) tips.push({ id: 'guide-conv1', pri: 3, text: 'Cheap Level 1 converters are among the best early buys: they let almost any energy pay.' });
+    if (p.archive.length >= 2) tips.push({ id: 'guide-file', pri: 4, text: 'Building usually beats filing: every build also moves you toward the 16-gizmo finish.' });
+    const most = Math.max(...state.players.map((q) => q.built.length));
+    if (most >= 13 && !state.endTriggered) tips.push({ id: 'guide-pace-' + most, pri: 7, text: `Someone has ${most} gizmos. The game ends at 16, and whoever builds the 16th usually wins. Check who gets the last turn.` });
+    const scores = state.players.map((_, i) => this.score(state, i).total), me = scores[pi], top = Math.max(...scores.filter((_, i) => i !== pi));
+    if (most >= 11 && me < top - 6 && !s.noResearch) tips.push({ id: 'guide-behind-' + most, pri: 6, text: 'Behind late? Research Level 3 for a big finisher rather than small builds.' });
     return tips;
   },
 };
