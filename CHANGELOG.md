@@ -8,6 +8,14 @@ Newest first. Each pull request adds its changes under **Unreleased**.
 ### Changed
 ### Fixed
 
+## 0.5.0 — 2026-12-01
+
+### Added
+- My stats: every finished game (solo vs bots, or your seat online) is recorded on this device. Games, wins, win rate, average, best, win streak; results by opponent type and player count; last 10 games with place and margin; personal-best stars. Open it from the sidebar or the final standings, which also show your record.
+
+### Changed
+- Research can't be undone: once you research (as your action or from a chain), the cards you saw can't be taken back, and neither can anything earlier that turn. Shell hook: `def.blocksUndo(action)`.
+
 ## 0.4.0 — 2026-11-29
 
 ### Added

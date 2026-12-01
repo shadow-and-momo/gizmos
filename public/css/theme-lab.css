@@ -78,3 +78,15 @@ body.lab .pchoice small{color:#5a4a2a;text-shadow:none}
 body.lab .pchoice.on{outline:2.5px solid #1e7a4a;outline-offset:1px}
 body.lab .pstep .pname{color:var(--ink)}
 @media (max-width:899px){body.lab .logo{max-width:300px;margin:0 auto 6px}}
+
+/* personal stats */
+body.lab .statsbox{max-width:560px;width:calc(100vw - 24px);max-height:88vh;overflow:auto}
+body.lab .statsbox h3{font:700 14px Cinzel,Georgia,serif;color:#4a3410;margin:12px 0 4px}
+.stiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:6px 0}
+.stile{text-align:center;padding:6px 4px;border-radius:6px;background:#00000014;box-shadow:inset 0 0 0 1px #6b4f2a55}
+.stile b{display:block;font:700 22px Oswald,sans-serif;color:#2a2116}.stile span{font-size:11.5px;color:#5a4f3b}
+.stab{width:100%;border-collapse:collapse;font-size:13px}
+.stab th{text-align:left;font-weight:600;color:#5a4f3b;border-bottom:1px solid #b69b6a;padding:3px 4px}
+.stab td{padding:3px 4px;border-bottom:1px solid #b69b6a55;white-space:nowrap}
+.stab .num{text-align:right;font-variant-numeric:tabular-nums}
+.frec{margin:6px 0 2px;font-size:14px}

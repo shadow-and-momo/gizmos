@@ -16,6 +16,47 @@ const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } ca
 // Games on this device are saved after every move so they survive a reload.
 // (Online games live in Firestore instead.)
 const SAVE_KEY = () => `save-${def.id || 'game'}`;
+// ---------- personal stats (this device) ----------
+const STATS_KEY = () => `stats-${def.id || 'game'}`;
+function loadStats() { try { const v = JSON.parse(store.get(STATS_KEY(), 'null')); return v && Array.isArray(v.games) ? v : { games: [], seen: [] }; } catch { return { games: [], seen: [] }; } }
+// Record a finished game once, for the person using this device: solo vs bots, or your seat online.
+function recordResult() {
+  const st = A.S;
+  if (!st?.over || !st.result) return null;
+  const mine = A.online ? A.view : (humans() === 1 ? st.players.findIndex((p) => !p.bot) : -1);
+  if (mine < 0) return null;
+  const id = `${st.seed}-${st.players.map((p) => p.name).join('|')}`;
+  const S = loadStats();
+  if (S.seen.includes(id)) return S.games.find((g) => g.id === id) || null;
+  const r = st.result.find((x) => x.pi === mine), others = st.result.filter((x) => x.pi !== mine);
+  const prevBest = S.games.reduce((m, g) => Math.max(m, g.score), 0);
+  const g = { id, at: Date.now(), n: st.players.length, level: st.settings?.botLevel || 'devious', online: !!A.online,
+    score: r.total, place: r.place, won: r.place === 1, best: others.length ? Math.max(...others.map((x) => x.total)) : 0,
+    pb: S.games.length > 0 && r.total > prevBest };
+  S.games.push(g); S.seen.push(id);
+  if (S.games.length > 500) S.games = S.games.slice(-500);
+  if (S.seen.length > 600) S.seen = S.seen.slice(-600);
+  store.set(STATS_KEY(), JSON.stringify(S));
+  return g;
+}
+function statsHTML() {
+  const { games } = loadStats();
+  const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '–');
+  const avg = (xs) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : '–');
+  const wins = games.filter((g) => g.won).length;
+  let streak = 0; for (let i = games.length - 1; i >= 0 && games[i].won; i--) streak++;
+  const tiles = [['Games', games.length], ['Wins', wins], ['Win rate', pct(wins, games.length)], ['Average', avg(games.map((g) => g.score))], ['Best', games.length ? Math.max(...games.map((g) => g.score)) : '–'], ['Win streak', streak]];
+  const groups = {};
+  for (const g of games) { const k = `${g.online ? 'Online' : g.level === 'normal' ? 'Normal bots' : 'Devious bots'} · ${g.n}p`; (groups[k] = groups[k] || []).push(g); }
+  const rows = Object.entries(groups).sort().map(([k, gs]) => `<tr><td>${esc(k)}</td><td class="num">${gs.length}</td><td class="num">${pct(gs.filter((g) => g.won).length, gs.length)}</td><td class="num">${avg(gs.map((g) => g.score))}</td><td class="num">${Math.max(...gs.map((g) => g.score))}</td></tr>`).join('');
+  const recent = games.slice(-10).reverse().map((g) => `<tr><td>${new Date(g.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</td><td>${g.online ? 'Online' : g.level === 'normal' ? 'Normal' : 'Devious'} · ${g.n}p</td><td class="num"><b>${g.score}</b>${g.pb ? ' ★' : ''}</td><td class="num">${g.place === 1 ? '1st' : g.place === 2 ? '2nd' : g.place === 3 ? '3rd' : g.place + 'th'}</td><td class="num">${g.won ? `+${g.score - g.best}` : g.score - g.best}</td></tr>`).join('');
+  return `<div class="modal" data-act="closeModal"><div class="box statsbox" data-act="noop" role="dialog" aria-modal="true" aria-label="My stats"><h2>My stats</h2>
+   ${games.length ? `<div class="stiles">${tiles.map(([k, v]) => `<div class="stile"><b>${v}</b><span>${k}</span></div>`).join('')}</div>
+   <h3>By opponents</h3><div class="scroll"><table class="stab"><thead><tr><th>Against</th><th class="num">Games</th><th class="num">Win %</th><th class="num">Avg</th><th class="num">Best</th></tr></thead><tbody>${rows}</tbody></table></div>
+   <h3>Recent games</h3><div class="scroll"><table class="stab"><thead><tr><th>Date</th><th>Game</th><th class="num">Score</th><th class="num">Place</th><th class="num">Margin</th></tr></thead><tbody>${recent}</tbody></table></div>
+   <p class="sub">★ personal best. Margin is your score minus the best opponent's. Stats are kept on this device.</p>` : '<p>No finished games yet. Your results are recorded here automatically when a game ends.</p>'}
+   <div class="row"><button type="button" class="primary" data-act="closeModal">Close</button>${games.length ? `<button type="button" data-act="resetStats">${A.resetArm ? 'Tap again to erase all stats' : 'Reset stats'}</button>` : ''}</div></div></div>`;
+}
 function saveLocal() { if (A.S && !A.online) store.set(SAVE_KEY(), JSON.stringify({ schema: def.schema, view: A.view, state: A.S })); }
 function loadSaved() {
   try { const v = JSON.parse(store.get(SAVE_KEY(), 'null')); return v && v.schema === def.schema && v.state && !v.state.over ? v : null; } catch { return null; }
@@ -96,10 +137,15 @@ function doAction(action) {
   if (!r.ok) { A.ui.note = r.reason; render(); return; }
   if (A.undoOwner !== me) A.undo = [];
   A.undo.push(snap); A.undoOwner = me; A.undoDeadline = 0;
+  // Actions that reveal hidden information (e.g. looking at cards) can't be undone,
+  // and nothing before them can be either: otherwise undo becomes a way to peek.
+  const blocked = def.blocksUndo?.(action, st);
+  if (blocked) A.undo = [];
   if (currentPlayer(def, st) !== me && humans() > 1) {
     A.undoDeadline = Date.now() + UNDO_MS; st.lockUntil = A.undoDeadline; st.lockBy = me;
   }
-  resetPick(); if (A.modal === 'sheet') A.modal = null; changed(true);
+  resetPick(); if (blocked) A.ui.note = def.blocksUndoNote || 'That revealed hidden cards, so it can\'t be undone.';
+  if (A.modal === 'sheet') A.modal = null; changed(true);
 }
 
 export function changed(local) {
@@ -107,6 +153,7 @@ export function changed(local) {
   const st = A.S, cp = currentPlayer(def, st);
   if (!A.online && humans() > 1 && !st.over && isHuman(cp) && cp !== A.view) A.modal = 'handoff';
   if (st.over && A.modal !== 'final' && A.modal !== 'hidden-final') A.modal = 'final';
+  if (st.over) A.lastRecord = recordResult();
   saveLocal(); render(); schedule();
 }
 
@@ -228,7 +275,7 @@ function renderLeft() {
    <div class="panels">${panels}</div>${ui.sidebar ? `<div class="side">${ui.sidebar(st, A.view)}</div>` : ''}
    <hr class="groove"><ul class="latest">${recent}</ul><button type="button" class="linkbtn" data-act="openLog">View full game log (${st.log.length})</button>
    <hr class="groove"><div class="setgrid"><label>Sound effects<select data-chg="sfx"><option value="on"${sound.on ? ' selected' : ''}>On</option><option value="off"${sound.on ? '' : ' selected'}>Off</option></select></label>${themeSel}</div>
-   <hr class="groove"><button type="button" class="wide" data-act="newGame">${A.online ? (A.isHost ? 'Lobby' : 'Leave') : 'New game'}</button>`;
+   <hr class="groove"><div class="row"><button type="button" class="wide" data-act="newGame">${A.online ? (A.isHost ? 'Lobby' : 'Leave') : 'New game'}</button><button type="button" class="wide" data-act="stats">My stats</button></div>`;
 }
 
 function highlightSet() {
@@ -360,7 +407,8 @@ function finalHTML() {
   const title = top.length > 1 ? 'A tie at the top' : `${esc(nameOf(top[0].pi))} ${nameOf(top[0].pi) === 'You' ? 'win' : 'wins'}!`;
   return `<div class="modal"><div class="box fbox" role="dialog" aria-modal="true" aria-label="Final standings"><div class="fribbon">Final standings</div><h2 class="ftitle">${title}</h2>
    <ol class="flist">${res.map((r) => `<li class="fr ${medal(r.place)}"><span class="fpos">${r.place}</span><span class="fbar" style="background:var(--pc${r.pi})"></span><span class="fname"><b>${esc(nameOf(r.pi))}</b><small>${Object.entries(r.breakdown || {}).map(([k, v]) => `${esc(k)} ${v}`).join(' · ')}</small></span><span class="fvp">${r.total}</span></li>`).join('')}</ol>
-   <div class="row"><button type="button" class="primary" data-act="viewBoard">View the board</button>${A.online ? (A.isHost ? '<button type="button" data-act="newGame">Back to lobby</button>' : '') : '<button type="button" data-act="newGame">Play again</button>'}</div></div></div>`;
+   ${A.lastRecord ? (() => { const S = loadStats().games, w = S.filter((g) => g.won).length; return `<p class="frec">${A.lastRecord.pb ? '<b>New personal best!</b> ' : ''}Your record: ${w} win${w === 1 ? '' : 's'} in ${S.length} game${S.length === 1 ? '' : 's'}.</p>`; })() : ''}
+   <div class="row"><button type="button" class="primary" data-act="viewBoard">View the board</button><button type="button" data-act="stats">My stats</button>${A.online ? (A.isHost ? '<button type="button" data-act="newGame">Back to lobby</button>' : '') : '<button type="button" data-act="newGame">Play again</button>'}</div></div></div>`;
 }
 
 function setupHTML() {
@@ -382,6 +430,7 @@ function renderModal() {
   const m = $('modal');
   if (A.modal === 'setup') m.innerHTML = setupHTML();
   else if (A.modal === 'final') m.innerHTML = finalHTML();
+  else if (A.modal === 'stats') m.innerHTML = statsHTML();
   else if (A.modal === 'sheet') m.innerHTML = sheetHTML();
   else if (A.modal === 'handoff') m.innerHTML = `<div class="modal solid"><div class="box"><h2>${esc(A.S.players[currentPlayer(def, A.S)].name)}, you're up</h2><p>Pass the device. Your hand stays hidden until you tap below.</p><div class="row"><button type="button" class="primary" data-act="takeTurn">Show my hand</button>${A.undoDeadline ? '<button type="button" data-act="endUndo">Skip the undo wait</button>' : ''}</div></div></div>`;
   else if (A.modal === 'log') m.innerHTML = `<div class="modal"><div class="box logbox" role="dialog" aria-modal="true" aria-label="Full game log"><div class="row" style="justify-content:space-between"><h2>Full game log</h2><button type="button" data-act="closeModal">Close</button></div><ol class="flog">${A.S.log.map((e) => `<li class="${e.kind || ''}">${esc(fmt(e.text))}</li>`).join('')}</ol></div></div>`;
@@ -411,13 +460,15 @@ function cardTip(idx) {
 const H = {
   newGame() { if (A.online && A.net) return A.net.toLobby(); openSetup(); },
   start() { startOffline(); },
+  stats() { A.statsFrom = A.modal; A.resetArm = false; A.modal = 'stats'; render(); },
+  resetStats() { if (!A.resetArm) { A.resetArm = true; return render(); } store.set(STATS_KEY(), JSON.stringify({ games: [], seen: loadStats().seen })); A.resetArm = false; render(); },
   endUndo() {
     if (!A.S || !A.undoDeadline) return;
     A.undo = []; A.undoDeadline = 0; delete A.S.lockUntil; delete A.S.lockBy;
     changed(true);
   },
   resume() { const v = loadSaved(); if (v) begin(v.state, { view: v.view }); },
-  closeModal() { A.modal = null; A.pay = null; render(); schedule(); },
+  closeModal() { A.modal = A.modal === 'stats' && A.statsFrom === 'final' && A.S?.over ? 'final' : null; A.pay = null; render(); schedule(); },
   noop() {},
   showFinal() { A.modal = 'final'; render(); },
   viewBoard() { A.modal = 'hidden-final'; render(); },
