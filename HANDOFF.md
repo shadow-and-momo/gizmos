@@ -20,3 +20,6 @@ The game is finished and tested (`npm test`). Do these in order:
 
 Commit messages end with:
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+## Chat (0.7.0)
+Online games have a text chat stored at `games/{code}/chat`. `firebase deploy` also deploys the chat rules in `firestore.rules`. In the two-browser emulator check, send a message from each browser and confirm it appears in the other with an unread badge while the drawer is closed.

@@ -9,6 +9,21 @@ service cloud.firestore {
       allow create: if request.auth != null && request.resource.data.hostUid == request.auth.uid;
       allow update: if request.auth != null && request.resource.data.hostUid == resource.data.hostUid;
       allow delete: if request.auth != null && resource.data.hostUid == request.auth.uid;
+
+      // Chat: any signed-in player can read; you can only post as yourself,
+      // short plain text with a server timestamp. Messages can't be edited or deleted.
+      match /chat/{msg} {
+        allow read: if request.auth != null;
+        allow create: if request.auth != null
+          && exists(/databases/$(database)/documents/games/$(code))
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'color', 'text', 'at'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 300
+          && request.resource.data.name is string && request.resource.data.name.size() <= 20
+          && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
     }
   }
 }

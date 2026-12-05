@@ -4,9 +4,10 @@
 // only shows each player their own hand. Bots run in the host's browser.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, signInAnonymously, onAuthStateChanged, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction, updateDoc, serverTimestamp, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction, updateDoc, serverTimestamp, connectFirestoreEmulator, collection, addDoc, query, orderBy, limitToLast } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { firebaseConfig } from '../firebase-config.js';
 import { newGame } from '../core/engine.js';
+import { createChat } from './chat.js';
 
 export function init(api) {
   const { def, A, begin, changed, botNames, COLORS, openSetup } = api;
@@ -21,6 +22,25 @@ export function init(api) {
   const setName = (n) => { try { localStorage.setItem('bg-name', n); } catch {} };
   let uid = null, code = null, unsub = null, G = null, mySeat = -1, localVersion = 0, saving = false, dirty = false, forceNext = false, lobbyErr = '', started = false;
   const gref = () => doc(db, 'games', code);
+  // Chat lives in games/{code}/chat next to the game document.
+  const chat = createChat();
+  let chatT = null, chatCode = null;
+  function chatTransport(c) {
+    const col = collection(db, 'games', c, 'chat');
+    return {
+      subscribe: (cb) => onSnapshot(query(col, orderBy('at'), limitToLast(100)),
+        (snap) => cb(snap.docs.map((d) => d.data({ serverTimestamps: 'estimate' }))), () => {}),
+      send: ({ text }) => {
+        const s = G?.seats?.[mySeat];
+        return addDoc(col, { uid, name: (s?.name || getName() || 'Player').slice(0, 20), color: s?.color || null, text, at: serverTimestamp() });
+      },
+    };
+  }
+  function syncChat() {
+    if (!code || !uid) { chat.detach(); chatT = null; chatCode = null; return; }
+    if (chatCode !== code) { chatCode = code; chatT = chatTransport(code); }
+    chat.attach(chatT, { uid, gameKey: code });
+  }
   const link = () => `${location.origin}${location.pathname}?g=${code}`;
 
   function toast(t) { const el = document.getElementById('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), 3500); }
@@ -29,7 +49,7 @@ export function init(api) {
 
   function home(msg) {
     if (unsub) { unsub(); unsub = null; }
-    code = null; G = null; A.online = false; started = false; history.replaceState(null, '', location.pathname);
+    code = null; G = null; A.online = false; started = false; syncChat(); history.replaceState(null, '', location.pathname);
     const counts = []; for (let n = def.minPlayers; n <= def.maxPlayers; n++) counts.push(n);
     show(`<h1>${e(def.name)}</h1><p class="sub">Play with friends online. Bots can fill empty seats.</p>${msg ? `<p class="err">${e(msg)}</p>` : ''}
       <h2>Your name</h2><input id="lb-name" maxlength="20" value="${e(getName())}" placeholder="What friends will see">
@@ -66,6 +86,7 @@ export function init(api) {
   }
 
   function onGame() {
+    syncChat();
     A.isHost = G.hostUid === uid; mySeat = G.seats.findIndex((s) => s.uid === uid);
     if (G.status === 'lobby') { started = false; A.online = false; localVersion = 0; return renderLobby(); }
     if (mySeat < 0) return show(`<h1>${e(def.name)}</h1><p>Game <b>${e(code)}</b> has already started without you.</p><button type="button" data-lb="home">Back</button>`);
@@ -181,7 +202,7 @@ export function init(api) {
     const a = b.dataset.lb, i = +b.dataset.i;
     if (a === 'create') create(+b.dataset.n);
     else if (a === 'join') { if (needName()) join(document.getElementById('lb-code').value); }
-    else if (a === 'offline') { if (unsub) unsub(); code = null; A.online = false; $L.hidden = true; $W.hidden = false; openSetup(); }
+    else if (a === 'offline') { if (unsub) unsub(); code = null; syncChat(); A.online = false; $L.hidden = true; $W.hidden = false; openSetup(); }
     else if (a === 'home') home();
     else if (a === 'copy') { try { await navigator.clipboard.writeText(link()); toast('Invite link copied.'); } catch { prompt('Copy this link:', link()); } }
     else if (a === 'sit') { const name = needName(); if (!name) return; seatTx((seats) => { if (seats.some((s) => s.uid === uid)) return 'You already have a seat.'; if (seats[i].uid || seats[i].bot) return 'That seat was just taken.'; const used = seats.filter((x) => x.uid && x.color).map((x) => x.color); seats[i] = { uid, name, bot: false, color: COLORS.map((c) => c[1]).find((c) => !used.includes(c)) || null }; }); }

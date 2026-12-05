@@ -8,7 +8,16 @@ Newest first. Each pull request adds its changes under **Unreleased**.
 ### Changed
 ### Fixed
 
-## 0.6.0 — 2026-12-01
+## 0.7.0 — 2026-12-03
+
+### Added
+- Text chat for online games: a chat button with an unread count opens a drawer with messages, one-tap quick reactions (Nice combo!, Ouch, Your turn!, One sec, GG) and a text box. Works in the lobby and during play; messages show the sender's name in their colour and stay with the game code.
+- Firestore rules for chat: you can only post as yourself, up to 300 characters, and messages can't be edited or deleted.
+
+### Changed
+- The chat button hides while a dialog is open and the page leaves room so it never covers the last button.
+
+
 
 ### Added
 - Brutal bots: same look-ahead as Devious but ~3x the thinking time (about 4 s per move) and more candidate moves. Brutal beat the new Devious 7 of 10 test games.
