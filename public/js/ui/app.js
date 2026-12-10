@@ -2,7 +2,7 @@
 // highlighting, tooltips, undo with a lock window, bots, coach, nudges, log,
 // final standings, settings. Game-specific drawing comes from game.ui.
 import game from '../game/index.js';
-import { newGame, act, options, currentPlayer, formatText } from '../core/engine.js';
+import { newGame, act, options, currentPlayer, formatText, replayGame } from '../core/engine.js';
 import { chooseAction } from '../core/bots.js';
 import { play, setSound, sound } from './sound.js';
 import { firebaseConfig } from '../firebase-config.js';
@@ -57,9 +57,9 @@ function statsHTML() {
    <h3>By opponents</h3><div class="scroll"><table class="stab"><thead><tr><th>Against</th><th class="num">Games</th><th class="num">Win %</th><th class="num">Avg</th><th class="num">Best</th></tr></thead><tbody>${rows}</tbody></table></div>
    <h3>Recent games</h3><div class="scroll"><table class="stab"><thead><tr><th>Date</th><th>Game</th><th class="num">Score</th><th class="num">Place</th><th class="num">Margin</th></tr></thead><tbody>${recent}</tbody></table></div>
    <p class="sub">★ personal best. Margin is your score minus the best opponent's. Stats are kept on this device.</p>` : '<p>No finished games yet. Your results are recorded here automatically when a game ends.</p>'}
-   <div class="row"><button type="button" class="primary" data-act="closeModal">Close</button>${games.length ? `<button type="button" data-act="resetStats">${A.resetArm ? 'Tap again to erase all stats' : 'Reset stats'}</button>` : ''}</div></div></div>`;
+   <div class="row"><button type="button" class="primary" data-act="closeModal">Close</button>${def.review && loadLast() ? '<button type="button" data-act="reviewLast">Review last game</button>' : ''}${games.length ? `<button type="button" data-act="resetStats">${A.resetArm ? 'Tap again to erase all stats' : 'Reset stats'}</button>` : ''}</div></div></div>`;
 }
-function saveLocal() { if (A.S && !A.online) store.set(SAVE_KEY(), JSON.stringify({ schema: def.schema, view: A.view, state: A.S })); }
+function saveLocal() { if (A.S && !A.online && !A.replay) store.set(SAVE_KEY(), JSON.stringify({ schema: def.schema, view: A.view, state: A.S })); }
 function loadSaved() {
   try { const v = JSON.parse(store.get(SAVE_KEY(), 'null')); return v && v.schema === def.schema && v.state && !v.state.over ? v : null; } catch { return null; }
 }
@@ -134,6 +134,7 @@ export function openSetup() { A.modal = 'setup'; render(); }
 
 // ---------- doing things ----------
 function doAction(action) {
+  if (A.replay) return;
   const st = A.S, me = A.view, snap = JSON.stringify(st);
   const r = act(def, st, me, action);
   if (!r.ok) { A.ui.note = r.reason; render(); return; }
@@ -155,7 +156,7 @@ export function changed(local) {
   const st = A.S, cp = currentPlayer(def, st);
   if (!A.online && humans() > 1 && !st.over && isHuman(cp) && cp !== A.view) A.modal = 'handoff';
   if (st.over && A.modal !== 'final' && A.modal !== 'hidden-final') A.modal = 'final';
-  if (st.over) A.lastRecord = recordResult();
+  if (st.over) { A.lastRecord = recordResult(); saveLast(); }
   saveLocal(); render(); schedule();
 }
 
@@ -173,7 +174,7 @@ function undo() {
 export function schedule() {
   clearTimeout(A.botTimer);
   const st = A.S;
-  if (!st || st.over || A.modal === 'setup') return;
+  if (!st || st.over || A.modal === 'setup' || A.replay) return;
   const cp = currentPlayer(def, st);
   if (isHuman(cp) || (A.online && !A.isHost)) return;
   const wait = Math.max(def.botWorker && def.botWorkerLevels?.includes(st.settings?.botLevel || 'devious') ? 250 : BOT_DELAY, (st.lockUntil || 0) - Date.now() + 120);
@@ -213,10 +214,103 @@ function botTurn() {
   changed(true);
 }
 
+// ---------- post-game review ----------
+// After a game, every one of your main moves is replayed and scored against
+// the best alternatives (by playing the rest of the game out many times).
+const LAST_KEY = () => `last-${def.id || 'game'}`;
+const canReview = (st) => !!(def.review && st?.over && st.hist && st.start);
+function reviewSeat(st, view = A.view) {
+  if (A.online) return view;
+  const hs = st.players.map((p, i) => (p.bot ? -1 : i)).filter((i) => i >= 0);
+  return hs.length === 1 ? hs[0] : hs.includes(view) ? view : -1;
+}
+function loadLast() { try { const v = JSON.parse(store.get(LAST_KEY(), 'null')); return v && v.schema === def.schema && v.state?.hist ? v : null; } catch { return null; } }
+// Keep the latest finished game (and its review) so it can be reviewed after a reload.
+function saveLast(review) {
+  const st = A.replay ? A.realS : A.S;
+  if (!canReview(st)) return;
+  const L = loadLast(), same = L && L.state.seed === st.seed && L.state.hist.length === st.hist.length;
+  store.set(LAST_KEY(), JSON.stringify({ schema: def.schema, view: reviewSeat(st), state: st, review: review || (same ? L.review : null) }));
+}
+function startReview(st, view, from) {
+  if (!canReview(st)) return;
+  const pi = reviewSeat(st, view);
+  if (pi < 0) return;
+  const key = `${st.seed}-${st.hist.length}-${pi}`;
+  A.reviewFrom = from; A.reviewSrc = st; A.rvScroll = 0;
+  if (A.review?.key !== key) {
+    const L = loadLast();
+    if (L?.review?.key === key && L.review.done) A.review = L.review;
+    else runReview(st, pi, key);
+    A.rvPos = null;
+  }
+  A.modal = 'review'; render();
+}
+function runReview(st, pi, key) {
+  const R = (A.review = { key, pi, total: 0, turns: [], done: false, error: null });
+  let w;
+  try { w = A.rworker || (A.rworker = new Worker(def.review.worker, { type: 'module' })); } catch { R.error = "This browser can't run the review."; return; }
+  const id = (A.reviewId = (A.reviewId || 0) + 1);
+  w.onmessage = (e) => {
+    const d = e.data;
+    if (d.id !== id || A.review !== R) return;
+    if (d.error) R.error = d.error;
+    if (d.total != null) R.total = d.total;
+    if (d.turn) R.turns.push(d.turn);
+    if (d.done) { R.done = true; if (A.reviewSrc === (A.realS || A.S) || A.reviewSrc?.seed === loadLast()?.state.seed) saveLast(R); }
+    if (A.modal === 'review') { A.rvScroll = document.querySelector('.rvbox .scroll')?.scrollTop || 0; renderModal(); }
+    else if (A.replay) renderReplayBar();
+  };
+  w.onerror = () => { R.error = 'The review stopped unexpectedly.'; A.rworker = null; if (A.modal === 'review') renderModal(); };
+  w.postMessage({ id, state: JSON.parse(JSON.stringify(st)), pi, budgetMs: def.review.budgetMs || 1500 });
+}
+const mvText = (c, st, pi) => (c?.text ? formatText(c.text, st, pi, { useYou: true }).replace(/\.$/, '') : esc(c?.label || '?'));
+function reviewHTML() {
+  const R = A.review, st = A.reviewSrc, T = R.turns, pi = R.pi;
+  const n = (cls) => T.filter((x) => !x.only && x.cls === cls).length;
+  const acc = def.review.accuracy(T);
+  const row = (x) => { const k = T.indexOf(x); return `<button type="button" class="rvrow ${x.cls}" data-rv="${k}"><span class="rvt">${x.turn}</span><span class="rvbody"><span class="rvchip ${x.only ? 'only' : x.cls}">${x.only ? 'Only move' : x.label}</span>${esc(mvText(x.actual, st, pi))}${x.cls !== 'best' && !x.only ? `<small>Best: ${esc(mvText(x.best, st, pi))} <b>+${x.gap.toFixed(1)}</b></small>` : ''}</span></button>`; };
+  const key = T.filter((x) => !x.only && x.gap >= 2).sort((a, b) => b.gap - a.gap).slice(0, 3);
+  const pct = R.total ? Math.round((100 * T.length) / R.total) : 0;
+  return `<div class="modal" data-act="closeModal"><div class="box rvbox" data-act="noop" role="dialog" aria-modal="true" aria-label="Game review"><h2>Game review</h2>
+   ${R.error ? `<p class="err">${esc(R.error)}</p>` : !R.done ? `<p class="sub">Checking turn ${Math.min(T.length + 1, R.total || 1)} of ${R.total || '…'}. Results appear as they finish.</p><div class="rvprog"><span style="width:${pct}%"></span></div>` : ''}
+   <div class="stiles"><div class="stile rvacc"><b>${acc ?? '–'}</b><span>Accuracy</span></div><div class="stile"><b>${n('best')}</b><span>Best</span></div><div class="stile"><b>${n('good')}</b><span>Good</span></div><div class="stile"><b>${n('miss')}</b><span>Missed</span></div><div class="stile"><b>${n('blunder')}</b><span>Big miss</span></div></div>
+   <div class="scroll">${key.length ? `<h3>Key turns</h3>${key.map(row).join('')}` : ''}<h3>Every turn</h3>${T.map(row).join('') || '<p class="sub">Working…</p>'}</div>
+   <p class="sub">Tap a turn to see it on the board. Each move is scored by playing the rest of the game out many times; <b>+points</b> is the final score you'd expect to gain with the best move. It's an estimate, so gaps under a point are close calls.</p>
+   <div class="row"><button type="button" class="primary" data-act="closeModal">Close</button></div></div></div>`;
+}
+function showTurn(k) {
+  const R = A.review, t = R.turns[k];
+  if (!t) return;
+  if (!A.rvPos) A.rvPos = replayGame(def, A.reviewSrc);
+  if (!A.replay) { A.realS = A.S; A.realView = A.view; A.realModal = A.modal; }
+  A.replay = { k, show: t.cls === 'best' || t.only ? 'actual' : 'best' };
+  A.S = JSON.parse(JSON.stringify(A.rvPos[t.i].state)); A.view = R.pi; A.modal = null; resetPick();
+  document.body.classList.add('replaying'); clearTimeout(A.botTimer); render();
+}
+function exitReplay() {
+  A.S = A.realS; A.view = A.realView; A.realS = null; A.replay = null; A.lastLog = -1;
+  document.body.classList.remove('replaying');
+  A.modal = 'review'; render();
+}
+function renderReplayBar() {
+  let bar = $('rvbar');
+  if (!A.replay) { if (bar) bar.hidden = true; return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'rvbar'; bar.className = 'rvbar'; document.body.appendChild(bar); }
+  const R = A.review, t = R.turns[A.replay.k], st = A.reviewSrc, pi = R.pi, k = A.replay.k;
+  const showing = A.replay.show === 'best' ? t.best : t.actual, diff = t.cls !== 'best' && !t.only;
+  bar.hidden = false;
+  bar.innerHTML = `<div class="rvhead"><b>Turn ${t.turn}</b> <span class="rvchip ${t.only ? 'only' : t.cls}">${t.only ? 'Only move' : t.label}</span><button type="button" class="rvx" data-act="rvExit" aria-label="Back to review">&times;</button></div>
+   <p class="${A.replay.show === 'actual' ? 'on' : ''}"><span>You</span>${esc(mvText(t.actual, st, pi))}<em>≈${t.actual.value.toFixed(1)}</em></p>
+   ${diff ? `<p class="${A.replay.show === 'best' ? 'on' : ''}"><span>Best</span>${esc(mvText(t.best, st, pi))}<em>≈${t.best.value.toFixed(1)}</em></p>` : '<p class="sub">That was the best move found.</p>'}
+   <div class="row"><button type="button" data-act="rvPrev" ${k ? '' : 'disabled'}>Prev</button>${diff ? `<button type="button" data-act="rvToggle">${A.replay.show === 'best' ? 'See mine' : 'See best'}</button>` : ''}<button type="button" data-act="rvNext" ${k < R.turns.length - 1 ? '' : 'disabled'}>Next</button></div>
+   ${showing?.targets?.length ? '' : '<p class="sub">This move has no spot to highlight on the board.</p>'}`;
+}
+
 // ---------- coach and nudges ----------
 function updateCoach() {
   const st = A.S, me = A.view;
-  if (!coachOn() || st.over || currentPlayer(def, st) !== me || !isHuman(me)) return;
+  if (A.replay || !coachOn() || st.over || currentPlayer(def, st) !== me || !isHuman(me)) return;
   const key = `${st.moves}:${me}`;
   if (key === A.coachKey) return;
   A.coachKey = key;
@@ -237,7 +331,7 @@ function hint() {
 
 function turnTick() {
   const st = A.S;
-  if (!st) return;
+  if (!st || A.replay) return;
   const key = `${st.moves}:${currentPlayer(def, st)}`;
   if (key !== A.turnKey) { A.turnKey = key; A.turnStart = Date.now(); A.nudged = false; A.nudgeOff = false; }
   const mine = !st.over && currentPlayer(def, st) === A.view && isHuman(A.view);
@@ -249,6 +343,7 @@ function turnTick() {
 
 function sounds() {
   const st = A.S, n = st.log.length;
+  if (A.replay) { A.lastLog = -1; return; }
   if (A.lastLog < 0 || n < A.lastLog || n - A.lastLog > 12) { A.lastLog = n; return; }
   st.log.slice(A.lastLog).filter((e) => e.sfx).slice(0, 3).forEach((e, k) => setTimeout(() => play(e.sfx, e.pi === A.view ? 1 : 0.5), k * 160));
   A.lastLog = n;
@@ -269,7 +364,7 @@ export function render() {
 function renderLeft() {
   const st = A.S, cp = currentPlayer(def, st);
   const order = st.order || st.players.map((_, i) => i);
-  const turn = st.over ? 'Game over' : isHuman(cp) && (cp === A.view || !A.online) ? `${nameOf(cp)}${nameOf(cp) === 'You' ? 'r' : "'s"} turn` : `${esc(st.players[cp].name)} is taking a turn`;
+  const turn = A.replay ? `Replay: your turn ${A.review.turns[A.replay.k].turn}` : st.over ? 'Game over' : isHuman(cp) && (cp === A.view || !A.online) ? `${nameOf(cp)}${nameOf(cp) === 'You' ? 'r' : "'s"} turn` : `${esc(st.players[cp].name)} is taking a turn`;
   const panels = order.map((i, k) => `<div class="pl c${i}${!st.over && cp === i ? ' now' : ''}"><div class="nm"><span class="tpos">${ORD[k]}</span>${esc(nameOf(i))}${st.players[i].bot ? ' <span class="bottag">bot</span>' : ''}</div>${ui.playerSummary(st, i)}</div>`).join('');
   const recent = st.log.slice(-4).reverse().map((e) => `<li>${esc(fmt(e.text))}</li>`).join('');
   const themeSel = ui.themes?.length > 1 ? `<label>Board<select data-chg="theme">${ui.themes.map((t) => `<option value="${t.id}"${t.id === A.theme ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>` : '';
@@ -282,13 +377,14 @@ function renderLeft() {
 
 function highlightSet() {
   const st = A.S, me = A.view, set = new Set();
+  if (A.replay) { const t = A.review.turns[A.replay.k]; (t[A.replay.show]?.targets || []).forEach((x) => set.add(x)); return set; }
   if (st.over || currentPlayer(def, st) !== me || !isHuman(me) || locked()) return set;
   if (def.directTap) { options(def, st, me).filter((o) => o.ok).forEach((o) => (o.targets || []).forEach((t) => set.add(t))); return set; }
   if (!A.ui.group) return set;
   options(def, st, me).filter((o) => o.ok && o.group === A.ui.group && (A.ui.card == null || o.card == null || o.card === A.ui.card)).forEach((o) => (o.targets || []).forEach((t) => set.add(t)));
   return set;
 }
-function renderBoard() { $('map').innerHTML = ui.board(A.S, A.view, { highlight: highlightSet(), theme: A.theme, opts: def.directTap && currentPlayer(def, A.S) === A.view ? options(def, A.S, A.view).filter((o) => o.ok) : [] }); }
+function renderBoard() { $('map').innerHTML = ui.board(A.S, A.view, { highlight: highlightSet(), theme: A.theme, banner: A.replay ? `Replay · your turn ${A.review.turns[A.replay.k].turn}` : null, opts: !A.replay && def.directTap && currentPlayer(def, A.S) === A.view ? options(def, A.S, A.view).filter((o) => o.ok) : [] }); }
 
 function handHTML(clickable, faded = new Set()) {
   const cards = ui.hand(A.S, A.view), rows = {};
@@ -314,6 +410,8 @@ function reasonsHTML(list) {
 function renderRight() {
   const st = A.S, me = A.view, cp = currentPlayer(def, st);
   let h = '';
+  renderReplayBar();
+  if (A.replay) { $('right').innerHTML = `<p class="step">Replaying your game. The highlighted spots show the move in the bar below.</p>${def.noHand ? '' : `<hr class="groove"><h2>Your hand</h2>${handHTML(false)}`}`; return; }
   const showUndo = A.undo.length && (!A.online || A.undoOwner === me) && (!A.undoDeadline || Date.now() < A.undoDeadline);
   if (showUndo) h += `<button type="button" class="undo" data-act="undo">Undo ${A.online || humans() === 1 ? 'my last move' : `${esc(st.players[A.undoOwner]?.name)}'s last move`}${A.undoDeadline ? ` <b class="usecs"></b><span class="ubar" style="animation-duration:${A.undoDeadline - Date.now()}ms"></span>` : ''}</button>`;
   // The mover can close the undo window early so the next player can go now.
@@ -410,7 +508,7 @@ function finalHTML() {
   return `<div class="modal"><div class="box fbox" role="dialog" aria-modal="true" aria-label="Final standings"><div class="fribbon">Final standings</div><h2 class="ftitle">${title}</h2>
    <ol class="flist">${res.map((r) => `<li class="fr ${medal(r.place)}"><span class="fpos">${r.place}</span><span class="fbar" style="background:var(--pc${r.pi})"></span><span class="fname"><b>${esc(nameOf(r.pi))}</b><small>${Object.entries(r.breakdown || {}).map(([k, v]) => `${esc(k)} ${v}`).join(' · ')}</small></span><span class="fvp">${r.total}</span></li>`).join('')}</ol>
    ${A.lastRecord ? (() => { const S = loadStats().games, w = S.filter((g) => g.won).length; return `<p class="frec">${A.lastRecord.pb ? '<b>New personal best!</b> ' : ''}Your record: ${w} win${w === 1 ? '' : 's'} in ${S.length} game${S.length === 1 ? '' : 's'}.</p>`; })() : ''}
-   <div class="row"><button type="button" class="primary" data-act="viewBoard">View the board</button><button type="button" data-act="stats">My stats</button>${A.online ? (A.isHost ? '<button type="button" data-act="newGame">Back to lobby</button>' : '') : '<button type="button" data-act="newGame">Play again</button>'}</div></div></div>`;
+   <div class="row">${canReview(st) && reviewSeat(st) >= 0 ? '<button type="button" class="primary" data-act="review">Review my game</button>' : ''}<button type="button" class="${canReview(st) ? '' : 'primary'}" data-act="viewBoard">View the board</button><button type="button" data-act="stats">My stats</button>${A.online ? (A.isHost ? '<button type="button" data-act="newGame">Back to lobby</button>' : '') : '<button type="button" data-act="newGame">Play again</button>'}</div></div></div>`;
 }
 
 function setupHTML() {
@@ -435,9 +533,11 @@ function renderModal() {
   else if (A.modal === 'stats') m.innerHTML = statsHTML();
   else if (A.modal === 'sheet') m.innerHTML = sheetHTML();
   else if (A.modal === 'handoff') m.innerHTML = `<div class="modal solid"><div class="box"><h2>${esc(A.S.players[currentPlayer(def, A.S)].name)}, you're up</h2><p>Pass the device. Your hand stays hidden until you tap below.</p><div class="row"><button type="button" class="primary" data-act="takeTurn">Show my hand</button>${A.undoDeadline ? '<button type="button" data-act="endUndo">Skip the undo wait</button>' : ''}</div></div></div>`;
+  else if (A.modal === 'review') m.innerHTML = reviewHTML();
   else if (A.modal === 'log') m.innerHTML = `<div class="modal"><div class="box logbox" role="dialog" aria-modal="true" aria-label="Full game log"><div class="row" style="justify-content:space-between"><h2>Full game log</h2><button type="button" data-act="closeModal">Close</button></div><ol class="flog">${A.S.log.map((e) => `<li class="${e.kind || ''}">${esc(fmt(e.text))}</li>`).join('')}</ol></div></div>`;
   else m.innerHTML = '';
   const l = m.querySelector('.flog'); if (l) l.scrollTop = l.scrollHeight;
+  const rv = m.querySelector('.rvbox .scroll'); if (rv && A.rvScroll) rv.scrollTop = A.rvScroll;
 }
 
 // ---------- tooltips ----------
@@ -470,7 +570,8 @@ const H = {
     changed(true);
   },
   resume() { const v = loadSaved(); if (v) begin(v.state, { view: v.view }); },
-  closeModal() { A.modal = A.modal === 'stats' && A.statsFrom === 'final' && A.S?.over ? 'final' : null; A.pay = null; render(); schedule(); },
+  closeModal() { if (A.modal === 'review') { A.modal = A.reviewFrom === 'stats' ? 'stats' : A.S?.over ? 'final' : null; return render(); }
+    A.modal = A.modal === 'stats' && A.statsFrom === 'final' && A.S?.over ? 'final' : null; A.pay = null; render(); schedule(); },
   noop() {},
   showFinal() { A.modal = 'final'; render(); },
   viewBoard() { A.modal = 'hidden-final'; render(); },
@@ -478,13 +579,20 @@ const H = {
   openLog() { A.modal = 'log'; render(); },
   back() { resetPick(); render(); },
   undo, hint,
+  review() { startReview(A.S, A.view, A.modal); },
+  reviewLast() { const L = loadLast(); if (L) startReview(L.state, L.view, 'stats'); },
+  rvPrev() { if (A.replay.k > 0) showTurn(A.replay.k - 1); },
+  rvNext() { if (A.replay.k < A.review.turns.length - 1) showTurn(A.replay.k + 1); },
+  rvToggle() { A.replay.show = A.replay.show === 'best' ? 'actual' : 'best'; render(); },
+  rvExit() { exitReplay(); },
   nudgeOff() { A.nudgeOff = true; renderNudge(); },
 };
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-act],[data-group],[data-card],[data-opt],[data-set],[data-col],[data-target],[data-payset],[data-paystep],[data-paycustom]');
+  const el = e.target.closest('[data-rv],[data-act],[data-group],[data-card],[data-opt],[data-set],[data-col],[data-target],[data-payset],[data-paystep],[data-paycustom]');
   if (!el) { if (A.tipPinned && !e.target.closest('#tip')) hideTip(); return; }
   hideTip();
+  if (el.dataset.rv != null) { A.rvScroll = document.querySelector('.rvbox .scroll')?.scrollTop || 0; return showTurn(+el.dataset.rv); }
   if (el.dataset.act) return H[el.dataset.act]?.();
   if (el.dataset.set) {
     const [k, v] = el.dataset.set.split(':');
@@ -500,7 +608,7 @@ document.addEventListener('click', (e) => {
     if (o >= 0 && o !== k) A.setup.colors[o] = A.setup.colors[k];
     A.setup.colors[k] = c; return render();
   }
-  if (!A.S || locked() || currentPlayer(def, A.S) !== A.view) return;
+  if (!A.S || A.replay || locked() || currentPlayer(def, A.S) !== A.view) return;
   if (el.dataset.group) {
     const g = el.dataset.group, opts = options(def, A.S, A.view).filter((o) => o.group === g);
     if (!opts.some((o) => o.ok)) { A.ui.note = opts.find((o) => o.reason)?.reason || `You can't ${g.toLowerCase()} right now.`; return render(); }

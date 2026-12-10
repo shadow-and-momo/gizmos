@@ -49,6 +49,11 @@ export function newGame(def, { seats, seed = (Math.random() * 2 ** 32) >>> 0, se
     moves: 0,
   };
   def.setup(state, ctxFor(state, null));
+  // Move history for the post-game review: the starting position plus every
+  // action taken. Rules are deterministic (seeded RNG), so replaying hist from
+  // start rebuilds any earlier position exactly. Undo restores it with the state.
+  state.start = JSON.stringify(state);
+  state.hist = [];
   return state;
 }
 
@@ -79,6 +84,7 @@ export function act(def, state, pi, action) {
   const ctx = ctxFor(state, pi);
   A.apply(state, pi, action, ctx, c);
   state.moves++;
+  if (state.hist) state.hist.push([pi, action]);
   if (!state.pending && def.afterAction) def.afterAction(state, pi, action, ctx);
   if (!state.pending && def.isOver(state)) {
     state.over = true;
@@ -115,4 +121,17 @@ export function formatText(text, state, viewer, { useYou = true } = {}) {
     return s ? (me ? 'your' : `${name}'s`) : me ? 'you' : name;
   });
   return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+// Rebuild every position of a finished (or ongoing) game from its history.
+// Returns [{ state, pi, action }] where state is the position before action.
+export function replayGame(def, state) {
+  if (!state.start || !state.hist) return null;
+  const s = JSON.parse(state.start), out = [];
+  for (const [pi, action] of state.hist) {
+    const before = JSON.parse(JSON.stringify(s));
+    out.push({ state: before, pi, action });
+    if (!act(def, s, pi, action).ok) return out;
+  }
+  return out;
 }

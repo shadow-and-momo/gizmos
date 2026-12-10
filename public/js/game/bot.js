@@ -130,8 +130,13 @@ export const LEVELS = {
 };
 
 // ---------- rollouts ----------
+// Search copies never need the move history (it only slows cloning).
+export function lean(state) {
+  const { hist, start, ...rest } = state;
+  return structuredClone(rest);
+}
 function hide(state) {
-  const s = structuredClone(state);
+  const s = lean(state);
   return rules.determinize(s);
 }
 export function rollout(state, pi, cap = 4000, deadline = Infinity) {
@@ -155,7 +160,7 @@ export function mcChoose(state, pi, { budgetMs = 1500, maxCands = 10 } = {}) {
   const t0 = Date.now();
   // Prior: quick one-step look to keep the candidate list manageable.
   let cands = opts.map((o) => {
-    const s = structuredClone(state);
+    const s = lean(state);
     act(rules, s, pi, o.action);
     return { o, prior: rules.evaluate(s, pi), n: 0, sum: 0 };
   }).sort((a, b) => b.prior - a.prior);
@@ -175,4 +180,54 @@ export function mcChoose(state, pi, { budgetMs = 1500, maxCands = 10 } = {}) {
   }
   const best = cands.filter((c) => c.n).sort((a, b) => b.sum / b.n - a.sum / a.n)[0] || cands[0];
   return best.o;
+}
+
+// ---------- post-game review ----------
+// Scores every sensible main action at one decision point by rollouts that use
+// the same shuffles for every candidate (so differences are fair), and returns
+// each candidate's expected final score for pi. Used by the game review.
+export function analyzeDecision(state, pi, actual, { budgetMs = 1500, maxCands = 8 } = {}) {
+  const t0 = Date.now();
+  const key = (a) => JSON.stringify(a);
+  const all = options(rules, state, pi).filter((o) => o.ok);
+  const ak = key(actual);
+  if (!all.some((o) => key(o.action) === ak)) all.push({ action: actual, ok: true, label: '' });
+  const describe = (a) => {
+    const s = lean(state), n = s.log.length;
+    if (!act(rules, s, pi, a).ok) return null;
+    const mine = s.log.slice(n).filter((e) => e.pi === pi);
+    return (mine[0] || s.log[n] || {}).text || null;
+  };
+  let cands = all.map((o) => {
+    const s = lean(state);
+    act(rules, s, pi, o.action);
+    return { o, k: key(o.action), prior: rules.evaluate(s, pi), n: 0, sum: 0 };
+  }).sort((a, b) => b.prior - a.prior);
+  const h = fastPolicy(state, pi, 0), hk = h && key(h.action);
+  const keep = new Set(cands.slice(0, maxCands).map((c) => c.k)); keep.add(ak); if (hk) keep.add(hk);
+  cands = cands.filter((c) => keep.has(c.k));
+  if (cands.length > 1) {
+    const deadline = t0 + budgetMs + 200;
+    let pruned = false;
+    while (Date.now() - t0 < budgetMs) {
+      const d = hide(state);
+      for (const c of cands) {
+        const s = structuredClone(d);
+        act(rules, s, pi, c.o.action);
+        c.sum += rollout(s, pi, 4000, deadline); c.n++;
+      }
+      // Halfway, stop spending time on clearly weak moves (yours always stays).
+      if (!pruned && Date.now() - t0 > budgetMs / 2 && cands.length > 4) {
+        pruned = true;
+        cands.sort((a, b) => b.sum / b.n - a.sum / a.n);
+        cands = cands.filter((c, i) => i < 4 || c.k === ak);
+      }
+    }
+  }
+  const out = cands.map((c) => ({ key: c.k, action: c.o.action, label: c.o.label || '', targets: c.o.targets || [], text: describe(c.o.action), value: c.n ? c.sum / c.n : c.prior, n: c.n }))
+    .sort((a, b) => b.value - a.value);
+  const mine = out.find((c) => c.key === ak);
+  // A move within the noise of the best one counts as the best.
+  const best = out[0];
+  return { cands: out.slice(0, 5), actual: mine, best, gap: Math.max(0, best.value - mine.value), only: cands.length <= 1 };
 }

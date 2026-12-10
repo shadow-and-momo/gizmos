@@ -8,7 +8,15 @@ Newest first. Each pull request adds its changes under **Unreleased**.
 ### Changed
 ### Fixed
 
-## 0.7.0 — 2026-12-03
+## 0.8.0 — 2026-12-09
+
+### Added
+- Game review: after a game, "Review my game" replays it and scores every one of your main moves against the best alternatives (each checked by playing the rest of the game out many times). Shows an accuracy score (1–99), counts of best, good, missed-chance and big-miss turns, your three key turns, and every turn with the best move and how many points it was worth.
+- Replay: tap any turn to see the board as it was, with your move or the best move glowing on the board; step with Prev and Next.
+- "Review last game" in My stats, so a finished game can be reviewed after a reload.
+- Games now record their move history (starting position plus every action), which rebuilds any earlier position exactly.
+
+
 
 ### Added
 - Text chat for online games: a chat button with an unread count opens a drawer with messages, one-tap quick reactions (Nice combo!, Ouch, Your turn!, One sec, GG) and a text box. Works in the lobby and during play; messages show the sender's name in their colour and stay with the game code.

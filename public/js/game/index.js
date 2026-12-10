@@ -3,6 +3,7 @@
 import { rules } from './rules.js';
 import { mcChoose, LEVELS } from './bot.js';
 import * as ui from './ui.js';
+import { accuracy } from './review.js';
 
 export const game = {
   ...rules,
@@ -16,5 +17,7 @@ export const game = {
   botChoose: Object.fromEntries(Object.entries(LEVELS).map(([k, L]) => [k, (state, pi) => mcChoose(state, pi, { budgetMs: state.pending ? L.quick : L.main, maxCands: L.cands })])),
   botWorker: new URL('./botworker.js', import.meta.url).href,
   botWorkerLevels: ['devious', 'brutal'],
+  // Post-game review (like a word-game "bot" review): scores each of your moves.
+  review: { worker: new URL('./reviewworker.js', import.meta.url).href, accuracy, budgetMs: 1500 },
 };
 export default game;

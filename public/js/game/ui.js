@@ -87,7 +87,7 @@ function machineHTML(state, pi, viewer, highlight, F = () => ({})) {
     <div class="machine">${stations}</div></section>`;
 }
 
-export function board(state, viewer, { highlight = new Set(), theme = 'blueprint', opts = [] } = {}) {
+export function board(state, viewer, { highlight = new Set(), theme = 'blueprint', opts = [], banner = null } = {}) {
   const me = viewer != null && viewer >= 0 ? viewer : 0;
   // Pulse only during chain reactions and Research choices; on a normal turn
   // everything is simply tappable and affordable gizmos wear a "Build" tag.
@@ -111,7 +111,7 @@ export function board(state, viewer, { highlight = new Set(), theme = 'blueprint
   }
   const levels = [3, 2, 1].map((lv) => { const t = highlight.has(`deck:${lv}`); return `<div class="lrow"><div class="deck l${lv}${t ? ' tap' : ''}" data-tip="deck:${lv}"${t ? ` data-target="deck:${lv}" tabindex="0" role="button" aria-label="Research Level ${lv} deck, ${state.decks[lv].length} left"` : ''}><b>L${lv}</b><span>${state.decks[lv].length}</span></div><div class="lcards n${state.display[lv].length}">${state.display[lv].map((cid) => (cid == null ? '<div class="gz gone" aria-hidden="true"></div>' : cardHTML(cid, { ...F(`c:${cid}`), viewer: me, state }))).join('')}</div></div>`; }).join('');
   const others = state.order.filter((i) => i !== me).map((i) => machineHTML(state, i, me, new Set())).join('');
-  const turnTxt = state.over ? 'Game over' : cp === me && !state.players[me].bot ? (state.pending?.type === 'chain' ? 'Your turn: chain reaction!' : state.pending?.type === 'resolve' ? 'Your turn: choose from Research' : 'Your turn') : `${esc(state.players[cp].name)} is playing…`;
+  const turnTxt = banner ? esc(banner) : state.over ? 'Game over' : cp === me && !state.players[me].bot ? (state.pending?.type === 'chain' ? 'Your turn: chain reaction!' : state.pending?.type === 'resolve' ? 'Your turn: choose from Research' : 'Your turn') : `${esc(state.players[cp].name)} is playing…`;
   return `<div class="gboard theme-${theme}">
     ${['tl', 'tr', 'bl', 'br'].map((k) => img('corner.png', '', `corner ${k}`)).join('')}
     <div class="top">

@@ -148,3 +148,24 @@ test('the game ends after a full round once someone builds 16 gizmos', () => {
   assert.ok(state.over);
   assert.equal(state.turn, 3);
 });
+
+test('move history replays to the identical final position, and the review scores turns', async () => {
+  const { replayGame } = await import('../public/js/core/engine.js');
+  const { decisionPoints, reviewTurn, accuracy } = await import('../public/js/game/review.js');
+  const strip = ({ hist, start, ...rest }) => JSON.stringify(rest);
+  for (const seed of [5, 6, 7]) {
+    const game = rules; const s = newGame(game, { seats: [0, 1, 2].map((i) => ({ name: 'P' + i, bot: true })), seed });
+    let guard = 0;
+    while (!s.over && guard++ < 3000) { const cp = currentPlayer(game, s); act(game, s, cp, chooseAction(game, s, cp, { level: 'normal' }).action); }
+    const r = replayGame(game, s), last = r[r.length - 1], t = JSON.parse(JSON.stringify(last.state));
+    act(game, t, last.pi, last.action);
+    assert.equal(strip(t), strip(s));
+    if (seed === 5) {
+      const pts = decisionPoints(s, 0);
+      assert.ok(pts.length > 5);
+      const turns = pts.slice(0, 2).map((d) => reviewTurn(d, 0, 150));
+      for (const x of turns) { assert.ok(x.gap >= 0); assert.ok(x.actual && x.best); }
+      const a = accuracy(turns); assert.ok(a === null || (a >= 1 && a <= 99));
+    }
+  }
+});

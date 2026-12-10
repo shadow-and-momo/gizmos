@@ -16,7 +16,7 @@ export function utility(def, state, pi) {
 }
 
 function after(def, state, pi, action) {
-  const s = structuredClone(state);
+  const { hist: _h, start: _s, ...rest } = state; const s = structuredClone(rest);
   return act(def, s, pi, action).ok ? s : null;
 }
 
@@ -57,7 +57,7 @@ export function chooseAction(def, state, pi, { level = 'devious', budgetMs = 900
   if (level === 'normal') return greedy(def, state, pi, def.botNoise ?? 0.6);
   if (def.botChoose?.[level]) return def.botChoose[level](state, pi, { budgetMs });
   const t0 = Date.now();
-  const base = def.determinize ? def.determinize(structuredClone(state), pi) : state;
+  const base = def.determinize ? def.determinize(structuredClone((({ hist, start, ...r }) => r)(state)), pi) : state;
   const ranked = opts
     .map((o) => ({ o, s: after(def, base, pi, o.action) }))
     .filter((x) => x.s)
